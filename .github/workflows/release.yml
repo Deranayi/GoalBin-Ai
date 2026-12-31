@@ -1,4 +1,3 @@
-
 name: Build Signed Android Release
 
 on:
@@ -24,54 +23,86 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate or Restore Signing Key
+      - name: Generate or Restore Upload Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            STORE_PASS=$(openssl rand -hex 24)
-            ALIAS_PASS=$(openssl rand -hex 24)
-            ALIAS="release"
+          KEYSTORE_FILE="$GITHUB_WORKSPACE/my-upload-key.jks"
+          echo "KEYSTORE_FILE=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
-            keytool -genkeypair -v \
-              -keystore release.jks \
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            STORE_PASS="$(openssl rand -hex 24)"
+            KEY_PASS="$STORE_PASS"
+            ALIAS="upload"
+
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_FILE" \
               -storepass "$STORE_PASS" \
-              -keypass "$ALIAS_PASS" \
+              -keypass "$KEY_PASS" \
               -alias "$ALIAS" \
               -keyalg RSA -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Release"
+              -dname "CN=GoalBin AI Upload, O=GoalBin AI, C=US"
 
-            echo "NEW_KEYSTORE=$(base64 -w 0 release.jks)" >> "$GITHUB_ENV"
-            echo "NEW_STORE_PASS=$STORE_PASS" >> "$GITHUB_ENV"
-            echo "NEW_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-            echo "NEW_KEY_PASS=$ALIAS_PASS" >> "$GITHUB_ENV"
+            mkdir -p "$GITHUB_WORKSPACE/key-backup"
+            cp "$KEYSTORE_FILE" "$GITHUB_WORKSPACE/key-backup/my-upload-key.jks"
+            base64 -w 0 "$KEYSTORE_FILE" > "$GITHUB_WORKSPACE/key-backup/KEYSTORE_BASE64.txt"
+            {
+              echo "KEY_ALIAS=upload"
+              echo "KEYSTORE_PASSWORD=$STORE_PASS"
+              echo "KEY_PASSWORD=$KEY_PASS"
+              echo ""
+              echo "Save these 4 values in GitHub -> Settings -> Secrets and variables -> Actions:"
+              echo "1. KEYSTORE_BASE64 (contents of KEYSTORE_BASE64.txt)"
+              echo "2. KEYSTORE_PASSWORD"
+              echo "3. KEY_PASSWORD"
+              echo "4. KEY_ALIAS (value: upload)"
+            } > "$GITHUB_WORKSPACE/key-backup/README_SECRETS.txt"
+
+            echo "::add-mask::$STORE_PASS"
+            ACTIVE_PASS="$STORE_PASS"
+            echo "GENERATED_NEW_KEY=true" >> "$GITHUB_ENV"
+            echo "RESOLVED_STORE_PASS=$STORE_PASS" >> "$GITHUB_ENV"
+            echo "RESOLVED_KEY_PASS=$KEY_PASS" >> "$GITHUB_ENV"
           else
-            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            ACTIVE_PASS="$KEYSTORE_PASSWORD"
+            echo "GENERATED_NEW_KEY=false" >> "$GITHUB_ENV"
+            echo "RESOLVED_STORE_PASS=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "RESOLVED_KEY_PASS=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Release APK and AAB
+          echo "=== Public Certificate Fingerprints (Copy to Firebase / Play Console) ==="
+          keytool -list -v \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass "$ACTIVE_PASS" \
+            -alias upload | grep -E "SHA1:|SHA256:" || true
+
+      - name: Configure Optional API Keys for Release Build
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          NEW_KEYSTORE: ${{ env.NEW_KEYSTORE }}
-          NEW_STORE_PASS: ${{ env.NEW_STORE_PASS }}
-          NEW_ALIAS: ${{ env.NEW_ALIAS }}
-          NEW_KEY_PASS: ${{ env.NEW_KEY_PASS }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
         run: |
-          STORE_PASS="${KEYSTORE_PASSWORD:-$NEW_STORE_PASS}"
-          ALIAS="${KEY_ALIAS:-$NEW_ALIAS}"
-          ALIAS_PASS="${KEY_PASSWORD:-$NEW_KEY_PASS}"
+          : > .env
+          if [ -n "$API_FOOTBALL_KEY" ]; then
+            echo "API_FOOTBALL_KEY=$API_FOOTBALL_KEY" >> .env
+          else
+            echo "API_FOOTBALL_KEY=MY_API_FOOTBALL_KEY" >> .env
+          fi
+          if [ -n "$FOOTBALL_DATA_API_KEY" ]; then
+            echo "FOOTBALL_DATA_API_KEY=$FOOTBALL_DATA_API_KEY" >> .env
+          else
+            echo "FOOTBALL_DATA_API_KEY=MY_FOOTBALL_DATA_API_KEY" >> .env
+          fi
 
-          echo "storeFile=$PWD/release.jks" > signing.properties
-          echo "storePassword=$STORE_PASS" >> signing.properties
-          echo "keyAlias=$ALIAS" >> signing.properties
-          echo "keyPassword=$ALIAS_PASS" >> signing.properties
-
+      - name: Build Signed Release APK and AAB
+        env:
+          KEYSTORE_PATH: ${{ env.KEYSTORE_FILE }}
+          STORE_PASSWORD: ${{ env.RESOLVED_STORE_PASS }}
+          KEY_PASSWORD: ${{ env.RESOLVED_KEY_PASS }}
+        run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
             ./gradlew assembleRelease bundleRelease
@@ -79,16 +110,25 @@ jobs:
             gradle assembleRelease bundleRelease
           fi
 
-      - name: Save Signing Key as Artifact
-        if: env.NEW_KEYSTORE != ''
-        run: |
-          echo "$NEW_KEYSTORE" | base64 -d > release.jks
-          
-      - name: Upload APK and AAB
+      - name: Upload Release APK and AAB
         uses: actions/upload-artifact@v4
         with:
           name: Android-Release
           path: |
-            **/build/outputs/apk/release/*.apk
-            **/build/outputs/bundle/release/*.aab
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
+
+      - name: Upload New Upload Key Backup (Private Repo Only)
+        if: env.GENERATED_NEW_KEY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Upload-Key-BACKUP-KEEP-SAFE
+          path: key-backup/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Cleanup Sensitive Temp Files
+        if: always()
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/key-backup" "$GITHUB_WORKSPACE/my-upload-key.jks" "$GITHUB_WORKSPACE/.env"
