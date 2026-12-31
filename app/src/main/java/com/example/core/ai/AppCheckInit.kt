@@ -2,7 +2,6 @@
 package com.example.core.ai
 
 import android.content.Context
-import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
@@ -97,10 +96,10 @@ fun ensureFirebaseInitialized(context: Context): Boolean {
 /**
  * Configures Firebase App Check.
  *
- * Debug build  -> Debug Provider
+ * Debug build   -> Debug Provider
  * Release build -> Play Integrity Provider
  */
-fun configureAppCheck(context: Context, intent: Intent?) {
+fun configureAppCheck(context: Context) {
 
     try {
         if (!ensureFirebaseInitialized(context)) {
@@ -116,10 +115,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 DebugAppCheckProviderFactory.getInstance()
             )
 
-            Log.d(
-                TAG,
-                "Debug App Check Provider installed."
-            )
+            Log.d(TAG, "Debug App Check Provider installed.")
 
         } else {
 
@@ -127,10 +123,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 PlayIntegrityAppCheckProviderFactory.getInstance()
             )
 
-            Log.d(
-                TAG,
-                "Play Integrity App Check Provider installed."
-            )
+            Log.d(TAG, "Play Integrity App Check Provider installed.")
         }
 
     } catch (e: Exception) {
