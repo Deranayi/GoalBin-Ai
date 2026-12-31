@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -68,6 +69,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.AnimationConfig
+import com.example.ui.theme.GoalBinAnimatedContent
+import com.example.ui.theme.LocalAnimationConfig
+import com.example.ui.theme.goalBinAnimatedEntry
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.ai.configureAppCheck
 import com.example.core.auth.attemptAutoSignIn
@@ -223,6 +228,13 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
         useEnglishDigits = state.settings.useEnglishDigits,
         timezoneId = state.settings.timezoneId
     ) {
+        CompositionLocalProvider(
+            LocalAnimationConfig provides AnimationConfig(
+                enabled = state.settings.animationsEnabled,
+                intensity = state.settings.animationIntensity,
+                style = state.settings.animationStyle
+            )
+        ) {
         val s = LocalAppStrings.current
         val ext = GoalBinThemeDefaults.colors
 
@@ -256,7 +268,7 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                     vm.setGuestModeAccepted(true)
                 }
             )
-            return@GoalBinTheme
+            return@CompositionLocalProvider
         }
 
         key(currentUser?.uid ?: "guest") {
@@ -273,7 +285,12 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                         )
                     }
                 ) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .goalBinAnimatedEntry(index = 0, triggerKey = selectedAnalysis?.fixture?.id)
+                    ) {
                         MatchDetailScreen(
                             analysis = selectedAnalysis!!,
                             isLoadingDetail = isLoadingAnalysis,
@@ -320,7 +337,12 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                         )
                     }
                 ) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .goalBinAnimatedEntry(index = 0, triggerKey = "compare_teams")
+                    ) {
                         CompareTeamsScreen(
                             state = state,
                             compareResult = compareResult,
@@ -404,10 +426,9 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            androidx.compose.animation.Crossfade(
+                            GoalBinAnimatedContent(
                                 targetState = currentTab,
-                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
-                                label = "main_tab_crossfade"
+                                modifier = Modifier.fillMaxSize()
                             ) { tab ->
                                 when (tab) {
                                     AppDestination.HOME -> HomeScreen(
@@ -426,7 +447,9 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                         },
                                         onOpenCompareTeams = {
                                             showCompareTeams = true
-                                        }
+                                        },
+                                        onTranslateAllNews = { vm.translateAllNewsNow() },
+                                        onTranslateNewsArticle = { vm.translateNewsArticleNow(it) }
                                     )
                                     AppDestination.MATCHES -> MatchesScreen(
                                         state = state,
@@ -483,6 +506,9 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                         onFontScaleChange = { vm.setFontScale(it) },
                                         onEnglishDigitsChange = { vm.setUseEnglishDigits(it) },
                                         onTimezoneChange = { vm.setTimezoneId(it) },
+                                        onAnimationsEnabledChange = { vm.setAnimationsEnabled(it) },
+                                        onAnimationIntensityChange = { vm.setAnimationIntensity(it) },
+                                        onAnimationStyleChange = { vm.setAnimationStyle(it) },
                                         onNotifChange = { key, enabled -> vm.setNotificationPref(key, enabled) },
                                         onClearCache = { vm.clearApiCache() },
                                         onRefreshProviders = {
@@ -509,6 +535,7 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                     onDismiss = { showAssistant = false }
                 )
             }
+        }
         }
         }
     }

@@ -27,9 +27,12 @@ import com.example.domain.model.MatchStatus
 import com.example.domain.model.NewsArticle
 import com.example.domain.model.PerformanceStats
 import com.example.domain.model.PredictionRecord
+import com.example.data.remote.PublicTranslator
 import com.example.data.remote.StandingsEntry
 import com.example.domain.model.LeagueInfo
 import com.example.domain.model.ProviderHealth
+import com.example.ui.theme.AnimationIntensity
+import com.example.ui.theme.AnimationStyle
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.Firebase
 import com.google.firebase.ai.type.Content
@@ -610,13 +613,10 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         val notInMem = items.keys.filter { !currentCache.containsKey(prefix + it) }
         if (notInMem.isEmpty()) return
 
-        // Step 1: check Room persistent translation cache (ignore untranslated Latin echoes for FA/CKB)
-        val cachedFromDb = repository.getCachedTranslations(notInMem, lang.code).filterValues { txt ->
-            if (lang == AppLanguage.PERSIAN || lang == AppLanguage.SORANI) {
-                txt.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' }
-            } else {
-                txt.isNotBlank()
-            }
+        // Step 1: check Room persistent translation cache (verify script matches target language)
+        val cachedFromDb = repository.getCachedTranslations(notInMem, lang.code).filter { (k, txt) ->
+            val src = items[k] ?: return@filter false
+            PublicTranslator.isInTargetScript(src, txt, lang)
         }
         if (cachedFromDb.isNotEmpty()) {
             val updated = _translationCache.value.toMutableMap()
@@ -624,13 +624,13 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             _translationCache.value = updated
         }
 
-        // Step 2: send only remaining uncached items to Gemini AI (batched <= 24)
+        // Step 2: send only remaining uncached items to Gemini AI (with automatic HTTP fallback)
         val missingForAi = items.filterKeys { k ->
             val fullKey = prefix + k
             !_translationCache.value.containsKey(fullKey) && !inFlightTranslationKeys.contains(fullKey)
         }
         if (missingForAi.isEmpty()) return
-        if (!ensureFirebaseInitialized(getApplication())) return
+        val allowGemini = ensureFirebaseInitialized(getApplication())
 
         val claimedKeys = missingForAi.keys.map { prefix + it }
         inFlightTranslationKeys.addAll(claimedKeys)
@@ -638,7 +638,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         try {
             missingForAi.entries.chunked(24).forEach { chunk ->
                 val batch = chunk.associate { it.key to it.value }
-                val translated = aiService.translateTexts(batch, lang)
+                val translated = aiService.translateTexts(batch, lang, allowGemini = allowGemini)
                 if (translated.isNotEmpty()) {
                     repository.saveTranslations(lang.code, translated)
                     val updated = _translationCache.value.toMutableMap()
@@ -652,6 +652,77 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun translateNewsArticleNow(article: NewsArticle) {
+        val lang = settingsFlow.value.language
+        if (lang == AppLanguage.ENGLISH) {
+            _translationFeedback.value = false to "Switch app language to Persian or Kurdish to translate news."
+            return
+        }
+        val items = linkedMapOf<String, String>()
+        if (article.title.isNotBlank()) items["news_t_${article.id}"] = article.title
+        if (article.summary.isNotBlank()) items["news_s_${article.id}"] = article.summary
+        if (items.isEmpty()) return
+        translateItemsImmediately(items, lang)
+    }
+
+    fun translateAllNewsNow() {
+        val lang = settingsFlow.value.language
+        if (lang == AppLanguage.ENGLISH) {
+            _translationFeedback.value = false to "Switch app language to Persian or Kurdish to translate news."
+            return
+        }
+        val items = linkedMapOf<String, String>()
+        uiState.value.news.take(10).forEach { article ->
+            if (article.title.isNotBlank()) items["news_t_${article.id}"] = article.title
+            if (article.summary.isNotBlank()) items["news_s_${article.id}"] = article.summary
+        }
+        if (items.isEmpty()) return
+        translateItemsImmediately(items, lang)
+    }
+
+    private fun translateItemsImmediately(items: Map<String, String>, lang: AppLanguage) {
+        if (_isTranslating.value) return
+        viewModelScope.launch {
+            _isTranslating.value = true
+            try {
+                val allowGemini = ensureFirebaseInitialized(getApplication())
+                val collected = mutableMapOf<String, String>()
+                items.entries.chunked(12).forEach { chunk ->
+                    val batch = chunk.associate { it.key to it.value }
+                    val res = aiService.translateTexts(batch, lang, allowGemini = allowGemini)
+                    collected.putAll(res)
+                }
+                val verified = collected.filter { (k, v) ->
+                    val src = items[k] ?: return@filter false
+                    PublicTranslator.isInTargetScript(src, v, lang)
+                }
+                if (verified.isNotEmpty()) {
+                    val prefix = "${lang.code}|"
+                    repository.saveTranslations(lang.code, verified)
+                    val updated = _translationCache.value.toMutableMap()
+                    verified.forEach { (k, v) -> updated[prefix + k] = v }
+                    _translationCache.value = updated
+                    _translationFeedback.value = true to ""
+                } else {
+                    _translationFeedback.value = false to translationUnavailableMessage(lang)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(tag, "Immediate translation failed: ${e.message}", e)
+                _translationFeedback.value = false to translationUnavailableMessage(lang)
+            } finally {
+                _isTranslating.value = inFlightTranslationKeys.isNotEmpty()
+            }
+        }
+    }
+
+    private fun translationUnavailableMessage(lang: AppLanguage): String = when (lang) {
+        AppLanguage.PERSIAN -> "ترجمه در حال حاضر انجام نشد. اتصال اینترنت را بررسی کرده و دوباره تلاش کنید."
+        AppLanguage.SORANI -> "وەرگێڕان لەم کاتەدا سەرکەوتوو نەبوو. هێڵی ئینتەرنێت بپشکنە و دووبارە هەوڵبدەرەوە."
+        AppLanguage.ENGLISH -> "Translation failed right now. Please check your internet connection and retry."
+    }
+
     private fun translateReportInto(
         fixture: FixtureSummary,
         sourceReport: AiReportOutput,
@@ -661,31 +732,36 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     ) {
         if (!force && sourceReport.languageCode == targetLang.code) return
         viewModelScope.launch {
-            if (!ensureFirebaseInitialized(getApplication())) {
-                if (showToastOnError) {
-                    _translationFeedback.value = false to firebaseMissingMessage(targetLang)
-                }
-                return@launch
-            }
             _isTranslatingReport.value = true
             try {
-                val translated = aiService.translateAiReport(sourceReport, targetLang, force = force)
+                val allowGemini = ensureFirebaseInitialized(getApplication())
+                val translated = aiService.translateAiReport(
+                    sourceReport,
+                    targetLang,
+                    force = force,
+                    allowGemini = allowGemini
+                )
+                val sourceProse = "${sourceReport.recommendation} ${sourceReport.summary} ${sourceReport.conclusion}"
+                val targetProse = "${translated.recommendation} ${translated.summary} ${translated.conclusion}"
+                if (!PublicTranslator.isInTargetScript(sourceProse, targetProse, targetLang)) {
+                    if (showToastOnError) {
+                        _translationFeedback.value = false to translationUnavailableMessage(targetLang)
+                    }
+                    return@launch
+                }
                 repository.saveAiReport(fixture, translated)
-                if (_selectedAnalysis.value?.fixture?.id == fixture.id && settingsFlow.value.language == targetLang) {
+                if (_selectedAnalysis.value?.fixture?.id == fixture.id) {
                     _aiReportState.value = AiReportUiState.Success(translated)
                     if (showToastOnError) {
                         _translationFeedback.value = true to ""
                     }
-                } else if (showToastOnError && _selectedAnalysis.value?.fixture?.id == fixture.id) {
-                    _aiReportState.value = AiReportUiState.Success(translated)
-                    _translationFeedback.value = true to ""
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(tag, "AI report translation failed: ${e.message}", e)
                 if (showToastOnError) {
-                    _translationFeedback.value = false to (e.localizedMessage ?: "Translation failed")
+                    _translationFeedback.value = false to (e.localizedMessage ?: translationUnavailableMessage(targetLang))
                 }
             } finally {
                 _isTranslatingReport.value = false
@@ -704,20 +780,28 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         val currentState = _fifteenMarketState.value as? FifteenMarketUiState.Success ?: return
         val targetLang = settingsFlow.value.language
         viewModelScope.launch {
-            if (!ensureFirebaseInitialized(getApplication())) {
-                _translationFeedback.value = false to firebaseMissingMessage(targetLang)
-                return@launch
-            }
             _isTranslatingReport.value = true
             try {
-                val translated = aiService.translate15MarketOutput(currentState.output, targetLang, force = true)
+                val allowGemini = ensureFirebaseInitialized(getApplication())
+                val translated = aiService.translate15MarketOutput(
+                    currentState.output,
+                    targetLang,
+                    force = true,
+                    allowGemini = allowGemini
+                )
+                val srcSample = currentState.output.overview + " " + currentState.output.markets.take(3).joinToString(" ") { it.reasoning }
+                val dstSample = translated.overview + " " + translated.markets.take(3).joinToString(" ") { it.reasoning }
+                if (!PublicTranslator.isInTargetScript(srcSample, dstSample, targetLang)) {
+                    _translationFeedback.value = false to translationUnavailableMessage(targetLang)
+                    return@launch
+                }
                 _fifteenMarketState.value = FifteenMarketUiState.Success(translated)
                 _translationFeedback.value = true to ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(tag, "15-market translation failed: ${e.message}", e)
-                _translationFeedback.value = false to (e.localizedMessage ?: "Translation failed")
+                _translationFeedback.value = false to (e.localizedMessage ?: translationUnavailableMessage(targetLang))
             } finally {
                 _isTranslatingReport.value = false
             }
@@ -922,16 +1006,18 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         val targetLang = settingsFlow.value.language
         _compareResult.value = current.copy(isTranslatingVerdict = true, verdictError = null)
         viewModelScope.launch {
-            if (!ensureFirebaseInitialized(getApplication())) {
-                _compareResult.value = _compareResult.value?.copy(
-                    isTranslatingVerdict = false,
-                    verdictError = firebaseMissingMessage(targetLang)
-                )
-                _translationFeedback.value = false to firebaseMissingMessage(targetLang)
-                return@launch
-            }
             try {
-                val translated = aiService.translatePlainText(existingVerdict, targetLang)
+                val allowGemini = ensureFirebaseInitialized(getApplication())
+                val translated = aiService.translatePlainText(existingVerdict, targetLang, allowGemini = allowGemini)
+                if (!PublicTranslator.isInTargetScript(existingVerdict, translated, targetLang)) {
+                    val msg = translationUnavailableMessage(targetLang)
+                    _compareResult.value = _compareResult.value?.copy(
+                        isTranslatingVerdict = false,
+                        verdictError = msg
+                    )
+                    _translationFeedback.value = false to msg
+                    return@launch
+                }
                 _compareResult.value = _compareResult.value?.copy(
                     aiVerdict = translated,
                     aiVerdictLanguageCode = targetLang.code,
@@ -943,11 +1029,12 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
                 throw e
             } catch (e: Exception) {
                 Log.e(tag, "Compare verdict translation failed", e)
+                val msg = e.localizedMessage ?: translationUnavailableMessage(targetLang)
                 _compareResult.value = _compareResult.value?.copy(
                     isTranslatingVerdict = false,
-                    verdictError = e.localizedMessage ?: "Translation failed."
+                    verdictError = msg
                 )
-                _translationFeedback.value = false to (e.localizedMessage ?: "Translation failed")
+                _translationFeedback.value = false to msg
             }
         }
     }
@@ -1254,6 +1341,18 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
     fun setNotificationPref(key: String, enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setNotificationPref(key, enabled) }
+    }
+
+    fun setAnimationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAnimationsEnabled(enabled) }
+    }
+
+    fun setAnimationIntensity(intensity: AnimationIntensity) {
+        viewModelScope.launch { prefsRepo.setAnimationIntensity(intensity) }
+    }
+
+    fun setAnimationStyle(style: AnimationStyle) {
+        viewModelScope.launch { prefsRepo.setAnimationStyle(style) }
     }
 
     fun clearApiCache() {

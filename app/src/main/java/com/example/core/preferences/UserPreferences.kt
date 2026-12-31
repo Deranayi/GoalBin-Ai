@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.OddsFormat
+import com.example.ui.theme.AnimationIntensity
+import com.example.ui.theme.AnimationStyle
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -31,7 +33,10 @@ data class UserSettings(
     val fontScale: Float = 1.0f,
     val useEnglishDigits: Boolean = false,
     val timezoneId: String = "AUTO",
-    val guestModeAccepted: Boolean = false
+    val guestModeAccepted: Boolean = false,
+    val animationsEnabled: Boolean = true,
+    val animationIntensity: AnimationIntensity = AnimationIntensity.MEDIUM,
+    val animationStyle: AnimationStyle = AnimationStyle.SPRING_POP
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -50,6 +55,9 @@ class UserPreferencesRepository(private val context: Context) {
         val USE_ENGLISH_DIGITS = booleanPreferencesKey("use_english_digits")
         val TIMEZONE_ID = stringPreferencesKey("timezone_id")
         val GUEST_MODE_ACCEPTED = booleanPreferencesKey("guest_mode_accepted")
+        val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
+        val ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
+        val ANIMATION_STYLE = stringPreferencesKey("animation_style")
     }
 
     val settingsFlow: Flow<UserSettings> = context.goalBinDataStore.data.map { prefs ->
@@ -71,7 +79,14 @@ class UserPreferencesRepository(private val context: Context) {
             fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.30f),
             useEnglishDigits = prefs[Keys.USE_ENGLISH_DIGITS] ?: false,
             timezoneId = prefs[Keys.TIMEZONE_ID] ?: "AUTO",
-            guestModeAccepted = prefs[Keys.GUEST_MODE_ACCEPTED] ?: false
+            guestModeAccepted = prefs[Keys.GUEST_MODE_ACCEPTED] ?: false,
+            animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
+            animationIntensity = runCatching {
+                AnimationIntensity.valueOf(prefs[Keys.ANIMATION_INTENSITY] ?: AnimationIntensity.MEDIUM.name)
+            }.getOrDefault(AnimationIntensity.MEDIUM),
+            animationStyle = runCatching {
+                AnimationStyle.valueOf(prefs[Keys.ANIMATION_STYLE] ?: AnimationStyle.SPRING_POP.name)
+            }.getOrDefault(AnimationStyle.SPRING_POP)
         )
     }
 
@@ -117,5 +132,17 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setGuestModeAccepted(accepted: Boolean) {
         context.goalBinDataStore.edit { it[Keys.GUEST_MODE_ACCEPTED] = accepted }
+    }
+
+    suspend fun setAnimationsEnabled(enabled: Boolean) {
+        context.goalBinDataStore.edit { it[Keys.ANIMATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setAnimationIntensity(intensity: AnimationIntensity) {
+        context.goalBinDataStore.edit { it[Keys.ANIMATION_INTENSITY] = intensity.name }
+    }
+
+    suspend fun setAnimationStyle(style: AnimationStyle) {
+        context.goalBinDataStore.edit { it[Keys.ANIMATION_STYLE] = style.name }
     }
 }

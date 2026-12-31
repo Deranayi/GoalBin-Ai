@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
@@ -88,6 +89,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.goalBinAnimatedEntry
 
 @Composable
 fun MatchDetailScreen(
@@ -684,13 +686,34 @@ fun MatchDetailScreen(
                         is AiReportUiState.Success -> {
                             val r = aiReportState.report
                             item {
-                                GoalBinCard {
+                                GoalBinCard(
+                                    modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "ai_rep_main_${r.generatedAtUtc}_${r.languageCode}")
+                                ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         StatusPill(r.modelUsed, ext.modelContainer, ext.modelAccent)
+                                        IconButton(
+                                            onClick = onTranslateAiReport,
+                                            enabled = !isTranslatingReport,
+                                            modifier = Modifier.testTag("translate_ai_report_btn")
+                                        ) {
+                                            if (isTranslatingReport) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = ext.modelAccent
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Default.Translate,
+                                                    contentDescription = s.extras.translateAllBtn,
+                                                    tint = ext.modelAccent
+                                                )
+                                            }
+                                        }
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Text(r.recommendation, style = MaterialTheme.typography.titleMedium, color = ext.positive)
@@ -699,14 +722,18 @@ fun MatchDetailScreen(
                                 }
                             }
                             item {
-                                GoalBinCard {
+                                GoalBinCard(
+                                    modifier = Modifier.goalBinAnimatedEntry(index = 1, triggerKey = "ai_rep_tac_${r.generatedAtUtc}_${r.languageCode}")
+                                ) {
                                     Text(s.tabTactical, style = MaterialTheme.typography.titleSmall, color = ext.info)
                                     Spacer(Modifier.height(4.dp))
                                     Text(r.tacticalAnalysis, style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                             item {
-                                GoalBinCard {
+                                GoalBinCard(
+                                    modifier = Modifier.goalBinAnimatedEntry(index = 2, triggerKey = "ai_rep_fac_${r.generatedAtUtc}_${r.languageCode}")
+                                ) {
                                     Text(s.supportingFactors, style = MaterialTheme.typography.titleSmall, color = ext.positive)
                                     r.supportingArguments.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
                                     Spacer(Modifier.height(8.dp))
@@ -715,7 +742,9 @@ fun MatchDetailScreen(
                                 }
                             }
                             item {
-                                GoalBinCard {
+                                GoalBinCard(
+                                    modifier = Modifier.goalBinAnimatedEntry(index = 3, triggerKey = "ai_rep_conc_${r.generatedAtUtc}_${r.languageCode}")
+                                ) {
                                     Text(s.marketsToAvoid, style = MaterialTheme.typography.titleSmall, color = ext.warning)
                                     r.marketsToAvoid.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
                                     Spacer(Modifier.height(8.dp))
@@ -772,13 +801,34 @@ fun MatchDetailScreen(
                             val out = fifteenMarketState.output
                             if (out.overview.isNotBlank() || out.markets.isNotEmpty()) {
                                 item {
-                                    GoalBinCard {
+                                    GoalBinCard(
+                                        modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "f15_ov_${out.generatedAtUtc}_${out.languageCode}")
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             StatusPill(out.modelUsed, ext.modelContainer, ext.modelAccent)
+                                            IconButton(
+                                                onClick = onTranslate15Markets,
+                                                enabled = !isTranslatingReport,
+                                                modifier = Modifier.testTag("translate_15_markets_btn")
+                                            ) {
+                                                if (isTranslatingReport) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(18.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = ext.modelAccent
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Translate,
+                                                        contentDescription = s.extras.translateAllBtn,
+                                                        tint = ext.modelAccent
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (out.overview.isNotBlank()) {
                                             Spacer(Modifier.height(6.dp))
@@ -788,7 +838,9 @@ fun MatchDetailScreen(
                                 }
                             }
                             itemsIndexed(out.markets) { idx, mp ->
-                                FifteenMarketPredictionCard(index = idx + 1, item = mp, language = language)
+                                Box(modifier = Modifier.goalBinAnimatedEntry(index = idx, triggerKey = "f15_m_${idx}_${out.languageCode}")) {
+                                    FifteenMarketPredictionCard(index = idx + 1, item = mp, language = language)
+                                }
                             }
                         }
                         else -> Unit

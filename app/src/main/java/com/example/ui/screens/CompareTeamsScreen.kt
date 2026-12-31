@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,6 +86,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.goalBinAnimatedEntry
 
 @Composable
 fun CompareTeamsScreen(
@@ -654,63 +656,100 @@ fun CompareTeamsScreen(
 
                 // Tier 1: SAFE
                 item {
-                    TierSectionCard(
-                        title = s.extras.tierSafeTitle,
-                        subtitle = s.extras.tierSafeSubtitle,
-                        icon = Icons.Default.CheckCircle,
-                        accent = ext.positive,
-                        containerBg = ext.positiveContainer,
-                        markets = compareResult.safeOptions,
-                        homeShort = f.homeTeam.shortName,
-                        awayShort = f.awayTeam.shortName,
-                        language = lang,
-                        oddsFormat = oddsFormat,
-                        emptyText = s.extras.compareNoMatchesForTier
-                    )
+                    Box(modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "cmp_safe_${f.id}")) {
+                        TierSectionCard(
+                            title = s.extras.tierSafeTitle,
+                            subtitle = s.extras.tierSafeSubtitle,
+                            icon = Icons.Default.CheckCircle,
+                            accent = ext.positive,
+                            containerBg = ext.positiveContainer,
+                            markets = compareResult.safeOptions,
+                            homeShort = f.homeTeam.shortName,
+                            awayShort = f.awayTeam.shortName,
+                            language = lang,
+                            oddsFormat = oddsFormat,
+                            emptyText = s.extras.compareNoMatchesForTier
+                        )
+                    }
                 }
 
                 // Tier 2: NORMAL
                 item {
-                    TierSectionCard(
-                        title = s.extras.tierNormalTitle,
-                        subtitle = s.extras.tierNormalSubtitle,
-                        icon = Icons.AutoMirrored.Filled.TrendingUp,
-                        accent = ext.info,
-                        containerBg = ext.infoContainer,
-                        markets = compareResult.normalOptions,
-                        homeShort = f.homeTeam.shortName,
-                        awayShort = f.awayTeam.shortName,
-                        language = lang,
-                        oddsFormat = oddsFormat,
-                        emptyText = s.extras.compareNoMatchesForTier
-                    )
+                    Box(modifier = Modifier.goalBinAnimatedEntry(index = 1, triggerKey = "cmp_normal_${f.id}")) {
+                        TierSectionCard(
+                            title = s.extras.tierNormalTitle,
+                            subtitle = s.extras.tierNormalSubtitle,
+                            icon = Icons.AutoMirrored.Filled.TrendingUp,
+                            accent = ext.info,
+                            containerBg = ext.infoContainer,
+                            markets = compareResult.normalOptions,
+                            homeShort = f.homeTeam.shortName,
+                            awayShort = f.awayTeam.shortName,
+                            language = lang,
+                            oddsFormat = oddsFormat,
+                            emptyText = s.extras.compareNoMatchesForTier
+                        )
+                    }
                 }
 
                 // Tier 3: SLIGHTLY RISKY
                 item {
-                    TierSectionCard(
-                        title = s.extras.tierSlightlyRiskyTitle,
-                        subtitle = s.extras.tierSlightlyRiskySubtitle,
-                        icon = Icons.Default.Bolt,
-                        accent = ext.warning,
-                        containerBg = ext.warningContainer,
-                        markets = compareResult.slightlyRiskyOptions,
-                        homeShort = f.homeTeam.shortName,
-                        awayShort = f.awayTeam.shortName,
-                        language = lang,
-                        oddsFormat = oddsFormat,
-                        emptyText = s.extras.compareNoMatchesForTier
-                    )
+                    Box(modifier = Modifier.goalBinAnimatedEntry(index = 2, triggerKey = "cmp_risky_${f.id}")) {
+                        TierSectionCard(
+                            title = s.extras.tierSlightlyRiskyTitle,
+                            subtitle = s.extras.tierSlightlyRiskySubtitle,
+                            icon = Icons.Default.Bolt,
+                            accent = ext.warning,
+                            containerBg = ext.warningContainer,
+                            markets = compareResult.slightlyRiskyOptions,
+                            homeShort = f.homeTeam.shortName,
+                            awayShort = f.awayTeam.shortName,
+                            language = lang,
+                            oddsFormat = oddsFormat,
+                            emptyText = s.extras.compareNoMatchesForTier
+                        )
+                    }
                 }
 
                 // Optional Gemini AI Matchup Verdict
                 item {
-                    GoalBinCard(accentBorderColor = ext.modelAccent.copy(alpha = 0.35f)) {
-                        Text(
-                            text = s.extras.compareAiInsightTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                    GoalBinCard(
+                        accentBorderColor = ext.modelAccent.copy(alpha = 0.35f),
+                        modifier = Modifier.goalBinAnimatedEntry(index = 3, triggerKey = "cmp_ai_${f.id}_${compareResult.aiVerdictLanguageCode}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = s.extras.compareAiInsightTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!compareResult.aiVerdict.isNullOrBlank()) {
+                                IconButton(
+                                    onClick = onTranslateAiVerdict,
+                                    enabled = !compareResult.isTranslatingVerdict && !compareResult.isGeneratingVerdict,
+                                    modifier = Modifier.testTag("compare_translate_verdict_btn")
+                                ) {
+                                    if (compareResult.isTranslatingVerdict) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = ext.modelAccent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Translate,
+                                            contentDescription = s.extras.translateAllBtn,
+                                            tint = ext.modelAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = onGenerateAiVerdict,

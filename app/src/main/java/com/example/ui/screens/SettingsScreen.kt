@@ -49,6 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
@@ -56,9 +63,12 @@ import com.example.core.i18n.OddsFormat
 import com.example.ui.MainUiState
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.AnimationIntensity
+import com.example.ui.theme.AnimationStyle
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.goalBinAnimatedEntry
 import kotlin.math.abs
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -74,6 +84,9 @@ fun SettingsScreen(
     onFontScaleChange: (Float) -> Unit = {},
     onEnglishDigitsChange: (Boolean) -> Unit = {},
     onTimezoneChange: (String) -> Unit = {},
+    onAnimationsEnabledChange: (Boolean) -> Unit = {},
+    onAnimationIntensityChange: (AnimationIntensity) -> Unit = {},
+    onAnimationStyleChange: (AnimationStyle) -> Unit = {},
     onNotifChange: (String, Boolean) -> Unit,
     onClearCache: () -> Unit,
     onRefreshProviders: () -> Unit = {},
@@ -87,6 +100,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val settings = state.settings
     val lang = settings.language
+    var previewTick by remember { mutableIntStateOf(0) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -357,6 +371,156 @@ fun SettingsScreen(
                             label = { Text(label) },
                             modifier = Modifier.testTag("theme_${mode.name.lowercase()}")
                         )
+                    }
+                }
+            }
+        }
+
+        // Motion & Animations Controls (ON/OFF, Intensity, 6 Styles + Live Preview)
+        item {
+            GoalBinCard(
+                accentBorderColor = if (settings.animationsEnabled) ext.positive.copy(alpha = 0.35f) else ext.border,
+                modifier = Modifier.goalBinAnimatedEntry(index = 2, triggerKey = "settings_motion")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesomeMotion,
+                            contentDescription = null,
+                            tint = if (settings.animationsEnabled) ext.positive else ext.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(extra.animationsTitle, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                extra.animationsSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.textMuted
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = settings.animationsEnabled,
+                        onCheckedChange = {
+                            onAnimationsEnabledChange(it)
+                            if (it) previewTick++
+                        },
+                        modifier = Modifier.testTag("animations_toggle")
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    extra.animationIntensityTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (settings.animationsEnabled) MaterialTheme.colorScheme.onSurface else ext.textMuted
+                )
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        AnimationIntensity.LOW to extra.intensityLow,
+                        AnimationIntensity.MEDIUM to extra.intensityMedium,
+                        AnimationIntensity.HIGH to extra.intensityHigh
+                    ).forEach { (level, label) ->
+                        FilterChip(
+                            selected = settings.animationIntensity == level,
+                            enabled = settings.animationsEnabled,
+                            onClick = {
+                                onAnimationIntensityChange(level)
+                                previewTick++
+                            },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("anim_intensity_${level.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    extra.animationStyleTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (settings.animationsEnabled) MaterialTheme.colorScheme.onSurface else ext.textMuted
+                )
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        AnimationStyle.SLIDE_UP to extra.animSlideUp,
+                        AnimationStyle.FADE_SCALE to extra.animFadeScale,
+                        AnimationStyle.SPRING_POP to extra.animSpringPop,
+                        AnimationStyle.SIDE_SWEEP to extra.animSideSweep,
+                        AnimationStyle.FLIP_3D to extra.animFlip3d,
+                        AnimationStyle.DROP_BOUNCE to extra.animDropBounce
+                    ).forEach { (style, label) ->
+                        FilterChip(
+                            selected = settings.animationStyle == style,
+                            enabled = settings.animationsEnabled,
+                            onClick = {
+                                onAnimationStyleChange(style)
+                                previewTick++
+                            },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("anim_style_${style.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                GoalBinCard(
+                    accentBorderColor = ext.positive.copy(alpha = 0.45f),
+                    onClick = { previewTick++ },
+                    modifier = Modifier
+                        .goalBinAnimatedEntry(index = 0, triggerKey = previewTick)
+                        .testTag("anim_preview_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Animation,
+                                contentDescription = null,
+                                tint = ext.positive,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(extra.previewCardTitle, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    extra.previewCardBody,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { previewTick++ },
+                            modifier = Modifier.testTag("anim_preview_btn")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(extra.previewAnimationBtn, maxLines = 1)
+                        }
                     }
                 }
             }

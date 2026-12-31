@@ -92,7 +92,27 @@ data class ExtraStrings(
     val loadingAllTeamsNotice: String,
     val allLeaguesChip: String,
     val openFullMatchDetail: String,
-    val translateVerdictBtn: String
+    val translateVerdictBtn: String,
+    // Animations Settings
+    val animationsTitle: String,
+    val animationsSubtitle: String,
+    val animationsToggleLabel: String,
+    val animationIntensityTitle: String,
+    val intensityLow: String,
+    val intensityMedium: String,
+    val intensityHigh: String,
+    val animationStyleTitle: String,
+    val animSlideUp: String,
+    val animFadeScale: String,
+    val animSpringPop: String,
+    val animSideSweep: String,
+    val animFlip3d: String,
+    val animDropBounce: String,
+    val previewAnimationBtn: String,
+    val previewCardTitle: String,
+    val previewCardBody: String,
+    val translateAllBtn: String,
+    val translatingNowLabel: String
 )
 
 private val EnglishExtraStrings = ExtraStrings(
@@ -177,7 +197,26 @@ private val EnglishExtraStrings = ExtraStrings(
     loadingAllTeamsNotice = "Loading teams from all leagues…",
     allLeaguesChip = "All Leagues",
     openFullMatchDetail = "Open Full Analysis",
-    translateVerdictBtn = "Translate"
+    translateVerdictBtn = "Translate",
+    animationsTitle = "Motion & Animations",
+    animationsSubtitle = "Customize transitions, card motion & list effects",
+    animationsToggleLabel = "Enable Animations",
+    animationIntensityTitle = "Animation Intensity",
+    intensityLow = "Low",
+    intensityMedium = "Medium",
+    intensityHigh = "High",
+    animationStyleTitle = "Animation Style (6 Types)",
+    animSlideUp = "Slide Up",
+    animFadeScale = "Fade Zoom",
+    animSpringPop = "Spring Pop",
+    animSideSweep = "Side Sweep",
+    animFlip3d = "3D Flip",
+    animDropBounce = "Drop Bounce",
+    previewAnimationBtn = "Preview",
+    previewCardTitle = "Live Animation Preview",
+    previewCardBody = "Tap any style or level to feel the motion instantly.",
+    translateAllBtn = "Translate",
+    translatingNowLabel = "Translating…"
 )
 
 private val PersianExtraStrings = ExtraStrings(
@@ -262,7 +301,26 @@ private val PersianExtraStrings = ExtraStrings(
     loadingAllTeamsNotice = "در حال بارگذاری تیم‌های تمام لیگ‌ها…",
     allLeaguesChip = "همه لیگ‌ها",
     openFullMatchDetail = "مشاهده تحلیل کامل بازی",
-    translateVerdictBtn = "ترجمه"
+    translateVerdictBtn = "ترجمه",
+    animationsTitle = "انیمیشن و حرکت‌ها",
+    animationsSubtitle = "تنظیم سرعت، شدت و نوع انیمیشن در تمام بخش‌های برنامه",
+    animationsToggleLabel = "فعال بودن انیمیشن‌ها",
+    animationIntensityTitle = "سطح انیمیشن",
+    intensityLow = "کم",
+    intensityMedium = "متوسط",
+    intensityHigh = "زیاد",
+    animationStyleTitle = "انتخاب نوع انیمیشن (۶ مدل)",
+    animSlideUp = "صعود نرم",
+    animFadeScale = "زوم و محو",
+    animSpringPop = "فنری پویا",
+    animSideSweep = "ورود از پهلو",
+    animFlip3d = "چرخش سه‌بعدی",
+    animDropBounce = "سقوط و جهش",
+    previewAnimationBtn = "تست انیمیشن",
+    previewCardTitle = "پیش‌نمایش زنده انیمیشن",
+    previewCardBody = "روی هر مدل یا سطح بزنید تا حرکت را همین‌جا ببینید.",
+    translateAllBtn = "ترجمه",
+    translatingNowLabel = "در حال ترجمه…"
 )
 
 private val SoraniExtraStrings = ExtraStrings(
@@ -347,7 +405,26 @@ private val SoraniExtraStrings = ExtraStrings(
     loadingAllTeamsNotice = "خەریکی هێنانی تیمەکانی هەموو خولەکانە…",
     allLeaguesChip = "هەموو خولەکان",
     openFullMatchDetail = "کردنەوەی شیکاریی تەواو",
-    translateVerdictBtn = "وەرگێڕان"
+    translateVerdictBtn = "وەرگێڕان",
+    animationsTitle = "ئەنیمەیشن و جووڵەکان",
+    animationsSubtitle = "ڕێکخستنی ئاست و جۆری جووڵە لە هەموو بەشەکاندا",
+    animationsToggleLabel = "چالاککردنی ئەنیمەیشنەکان",
+    animationIntensityTitle = "ئاستی ئەنیمەیشن",
+    intensityLow = "کەم",
+    intensityMedium = "مامناوەند",
+    intensityHigh = "زۆر",
+    animationStyleTitle = "هەڵبژاردنی جۆری ئەنیمەیشن (٦ جۆر)",
+    animSlideUp = "هەڵکشانی نەرم",
+    animFadeScale = "زووم و کاڵبوون",
+    animSpringPop = "فەنەری زیندوو",
+    animSideSweep = "هاتن لە لاوە",
+    animFlip3d = "سوڕانەوەی سێ‌ڕەهەندی",
+    animDropBounce = "داکەوتن و بازدان",
+    previewAnimationBtn = "تاقیکردنەوە",
+    previewCardTitle = "پێشبینینی زیندووی ئەنیمەیشن",
+    previewCardBody = "لەسەر هەر جۆر یان ئاستێک کلیک بکە تا جووڵەکە ببینیت.",
+    translateAllBtn = "وەرگێڕان",
+    translatingNowLabel = "خەریکی وەرگێڕانە…"
 )
 
 fun extraStringsFor(language: AppLanguage): ExtraStrings = when (language) {

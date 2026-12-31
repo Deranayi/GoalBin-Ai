@@ -85,6 +85,7 @@ import com.example.ui.components.TeamLogoPair
 import com.example.ui.components.findTeamLogos
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.goalBinAnimatedEntry
 
 @Composable
 fun SlipsScreen(
@@ -223,7 +224,8 @@ fun SlipsScreen(
                         title = s.noBetTitle,
                         body = s.insufficientMatchesBody,
                         actionLabel = s.generateSlips,
-                        onAction = onRegenerateSlips
+                        onAction = onRegenerateSlips,
+                        modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "slips_empty")
                     )
                 }
             } else {
@@ -239,7 +241,9 @@ fun SlipsScreen(
                         translatedTexts = state.translatedTexts,
                         collapsible = isArchive,
                         expanded = isExpanded,
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier
+                            .animateItem()
+                            .goalBinAnimatedEntry(index = index, triggerKey = "${modeTab}_${selectedTier.name}_${slip.id}"),
                         onToggleExpand = {
                             expandedArchiveIds = if (isExpanded) {
                                 expandedArchiveIds - slip.id

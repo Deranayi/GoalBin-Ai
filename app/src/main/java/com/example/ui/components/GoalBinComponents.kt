@@ -92,14 +92,24 @@ fun GoalBinCard(
     } else {
         BorderStroke(1.dp, accentBorderColor ?: ext.border)
     }
+    val animConfig = com.example.ui.theme.LocalAnimationConfig.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val targetScale = if (onClick != null && isPressed && animConfig.enabled) {
+        animConfig.intensity.pressScale
+    } else 1f
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed) 0.984f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        targetValue = targetScale,
+        animationSpec = if (animConfig.enabled) {
+            spring(
+                dampingRatio = when (animConfig.intensity) {
+                    com.example.ui.theme.AnimationIntensity.HIGH -> Spring.DampingRatioLowBouncy
+                    com.example.ui.theme.AnimationIntensity.MEDIUM -> Spring.DampingRatioMediumBouncy
+                    com.example.ui.theme.AnimationIntensity.LOW -> Spring.DampingRatioNoBouncy
+                },
+                stiffness = Spring.StiffnessMediumLow
+            )
+        } else tween(0),
         label = "goalbin_card_press_scale"
     )
     Surface(

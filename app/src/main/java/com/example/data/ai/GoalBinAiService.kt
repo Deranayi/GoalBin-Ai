@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.util.Log
 import com.example.core.i18n.AppLanguage
+import com.example.data.remote.PublicTranslator
 import com.example.domain.model.AiFifteenMarketOutput
 import com.example.domain.model.AiMarketPrediction
 import com.example.domain.model.AiReportOutput
@@ -634,12 +635,16 @@ OUTPUT LANGUAGE: $langName
 
     suspend fun translatePlainText(
         text: String,
-        targetLanguage: AppLanguage
+        targetLanguage: AppLanguage,
+        allowGemini: Boolean = true
     ): String {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return ""
         val langName = targetLanguageLabel(targetLanguage)
-        val prompt = """
+        var lastError: Exception? = null
+
+        if (allowGemini) {
+            val prompt = """
 TARGET LANGUAGE: $langName
 Translate the text below strictly into $langName.
 Preserve team names, numbers, percentages, decimal odds, and standard acronyms (xG, BTTS, 1X2, DNB, EV).
@@ -650,40 +655,47 @@ TEXT:
 $trimmed
 
 OUTPUT LANGUAGE: $langName
-        """.trimIndent()
+            """.trimIndent()
 
-        val candidates = listOf(
-            primaryPlainTranslatorModel to PRIMARY_MODEL_NAME,
-            fallbackPlainTranslatorModel to FALLBACK_MODEL_NAME
-        )
-        var lastError: Exception? = null
-        for ((index, pair) in candidates.withIndex()) {
-            val (model, modelName) = pair
-            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
-            try {
-                val result = withTimeout(timeoutMs) { streamText(model, prompt) }
-                if (isLikelyInTargetLanguage(trimmed, result, targetLanguage)) {
-                    return result
+            val candidates = listOf(
+                primaryPlainTranslatorModel to PRIMARY_MODEL_NAME,
+                fallbackPlainTranslatorModel to FALLBACK_MODEL_NAME
+            )
+            for ((index, pair) in candidates.withIndex()) {
+                val (model, modelName) = pair
+                val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+                try {
+                    val result = withTimeout(timeoutMs) { streamText(model, prompt) }
+                    if (PublicTranslator.isInTargetScript(trimmed, result, targetLanguage)) {
+                        return result
+                    }
+                    Log.w(TAG, "Plain translation from $modelName was not in ${targetLanguage.code}; retrying next")
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    Log.w(TAG, "Plain translation timed out on $modelName", e)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Plain translation failed on $modelName: ${e.message}")
+                    if (!isTransientFailure(e)) break
                 }
-                Log.w(TAG, "Plain translation from $modelName was not in ${targetLanguage.code}; retrying next model")
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "Plain translation timed out on $modelName", e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientFailure(e) && index == 0) throw e
-                lastError = e
-                Log.w(TAG, "Plain translation failed on $modelName", e)
             }
+        }
+
+        // Real public HTTP fallback (Google Translate GTX -> MyMemory)
+        val fallbackResult = PublicTranslator.translateText(trimmed, targetLanguage)
+        if (!fallbackResult.isNullOrBlank() && PublicTranslator.isInTargetScript(trimmed, fallbackResult, targetLanguage)) {
+            return fallbackResult
         }
         throw lastError ?: IllegalStateException("Translation did not produce $langName text.")
     }
 
     suspend fun translateTexts(
         items: Map<String, String>,
-        targetLanguage: AppLanguage
+        targetLanguage: AppLanguage,
+        allowGemini: Boolean = true
     ): Map<String, String> {
         if (items.isEmpty()) return emptyMap()
         val langName = targetLanguageLabel(targetLanguage)
@@ -723,7 +735,7 @@ OUTPUT LANGUAGE: $langName
                     val id = obj.optString("id")
                     val txt = obj.optString("text").trim()
                     val src = subset[id] ?: continue
-                    if (id.isNotBlank() && isLikelyInTargetLanguage(src, txt, targetLanguage)) {
+                    if (id.isNotBlank() && PublicTranslator.isInTargetScript(src, txt, targetLanguage)) {
                         put(id, txt)
                     } else if (id.isNotBlank() && txt.isNotBlank()) {
                         Log.w(TAG, "Batch translation ($modelName) rejected untranslated item id=$id for ${targetLanguage.code}")
@@ -733,29 +745,40 @@ OUTPUT LANGUAGE: $langName
         }
 
         val collected = mutableMapOf<String, String>()
-        try {
-            collected.putAll(runBatch(translationModel, FALLBACK_MODEL_NAME, PRIMARY_TIMEOUT_MS, batchItems))
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary batch translation timed out", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Primary batch translation failed", e)
-        }
-
-        val remaining = batchItems.filterKeys { !collected.containsKey(it) }
-        if (remaining.isNotEmpty()) {
+        if (allowGemini) {
+            var shouldTryFallbackGemini = true
             try {
-                collected.putAll(runBatch(fallbackTranslationModel, PRIMARY_MODEL_NAME, FALLBACK_TIMEOUT_MS, remaining))
+                collected.putAll(runBatch(translationModel, FALLBACK_MODEL_NAME, 12_000L, batchItems))
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Fallback batch translation timed out", e)
+                Log.w(TAG, "Primary batch translation timed out", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Fallback batch translation failed", e)
+                Log.w(TAG, "Primary batch translation failed: ${e.message}")
+                shouldTryFallbackGemini = isTransientFailure(e)
             }
+
+            val remainingAfterPrimary = batchItems.filterKeys { !collected.containsKey(it) }
+            if (shouldTryFallbackGemini && remainingAfterPrimary.isNotEmpty()) {
+                try {
+                    collected.putAll(runBatch(fallbackTranslationModel, PRIMARY_MODEL_NAME, 15_000L, remainingAfterPrimary))
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Fallback Gemini batch translation timed out", e)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Fallback Gemini batch translation failed: ${e.message}")
+                }
+            }
+        }
+
+        // Real public HTTP fallback for ANY items still untranslated (works even if Firebase AI / App Check fails)
+        val remainingForHttp = batchItems.filterKeys { !collected.containsKey(it) }
+        if (remainingForHttp.isNotEmpty()) {
+            val httpTranslated = PublicTranslator.translateBatch(remainingForHttp, targetLanguage)
+            collected.putAll(httpTranslated)
         }
         return collected
     }
@@ -763,22 +786,11 @@ OUTPUT LANGUAGE: $langName
     suspend fun translateAiReport(
         report: AiReportOutput,
         targetLanguage: AppLanguage,
-        force: Boolean = false
+        force: Boolean = false,
+        allowGemini: Boolean = true
     ): AiReportOutput {
         if (!force && report.languageCode == targetLanguage.code) return report
         val langName = targetLanguageLabel(targetLanguage)
-        val sourceJson = JSONObject()
-            .put("recommendation", report.recommendation)
-            .put("summary", report.summary)
-            .put("tacticalAnalysis", report.tacticalAnalysis)
-            .put("supportingArguments", org.json.JSONArray(report.supportingArguments))
-            .put("counterArguments", org.json.JSONArray(report.counterArguments))
-            .put("missingInformation", org.json.JSONArray(report.missingInformation))
-            .put("confidenceExplanation", report.confidenceExplanation)
-            .put("riskClassification", report.riskClassification)
-            .put("marketsToAvoid", org.json.JSONArray(report.marketsToAvoid))
-            .put("conclusion", report.conclusion)
-
         val sourceProse = buildString {
             append(report.recommendation).append(' ')
             append(report.summary).append(' ')
@@ -786,7 +798,21 @@ OUTPUT LANGUAGE: $langName
             append(report.conclusion)
         }
 
-        val prompt = """
+        var lastError: Exception? = null
+        if (allowGemini) {
+            val sourceJson = JSONObject()
+                .put("recommendation", report.recommendation)
+                .put("summary", report.summary)
+                .put("tacticalAnalysis", report.tacticalAnalysis)
+                .put("supportingArguments", org.json.JSONArray(report.supportingArguments))
+                .put("counterArguments", org.json.JSONArray(report.counterArguments))
+                .put("missingInformation", org.json.JSONArray(report.missingInformation))
+                .put("confidenceExplanation", report.confidenceExplanation)
+                .put("riskClassification", report.riskClassification)
+                .put("marketsToAvoid", org.json.JSONArray(report.marketsToAvoid))
+                .put("conclusion", report.conclusion)
+
+            val prompt = """
 TARGET LANGUAGE: $langName
 Translate ALL text values inside this structured football analytics JSON report accurately and naturally into $langName.
 Keep the exact same JSON keys.
@@ -797,72 +823,105 @@ SOURCE REPORT JSON:
 $sourceJson
 
 OUTPUT LANGUAGE: $langName
-        """.trimIndent()
+            """.trimIndent()
 
-        fun parseTranslated(rawJson: String, modelUsed: String): AiReportOutput? {
-            if (rawJson.isBlank()) return null
-            val json = extractJsonObject(rawJson)
-            fun arrList(key: String, fallback: List<String>): List<String> {
-                val arr = json.optJSONArray(key) ?: return fallback
-                val out = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
-                return if (out.isNotEmpty()) out else fallback
+            fun parseTranslated(rawJson: String, modelUsed: String): AiReportOutput? {
+                if (rawJson.isBlank()) return null
+                val json = extractJsonObject(rawJson)
+                fun arrList(key: String, fallback: List<String>): List<String> {
+                    val arr = json.optJSONArray(key) ?: return fallback
+                    val out = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+                    return if (out.isNotEmpty()) out else fallback
+                }
+                val rec = json.optString("recommendation").trim()
+                val sum = json.optString("summary").trim()
+                val tac = json.optString("tacticalAnalysis").trim()
+                val conc = json.optString("conclusion").trim()
+                val translatedProse = "$rec $sum $tac $conc"
+                if (!PublicTranslator.isInTargetScript(sourceProse, translatedProse, targetLanguage)) {
+                    Log.w(TAG, "Report translation from $modelUsed did not pass script check for ${targetLanguage.code}")
+                    return null
+                }
+                return report.copy(
+                    recommendation = rec.ifBlank { report.recommendation },
+                    summary = sum.ifBlank { report.summary },
+                    tacticalAnalysis = tac.ifBlank { report.tacticalAnalysis },
+                    supportingArguments = arrList("supportingArguments", report.supportingArguments),
+                    counterArguments = arrList("counterArguments", report.counterArguments),
+                    missingInformation = arrList("missingInformation", report.missingInformation),
+                    confidenceExplanation = json.optString("confidenceExplanation").trim().ifBlank { report.confidenceExplanation },
+                    riskClassification = json.optString("riskClassification").trim().ifBlank { report.riskClassification },
+                    marketsToAvoid = arrList("marketsToAvoid", report.marketsToAvoid),
+                    conclusion = conc.ifBlank { report.conclusion },
+                    languageCode = targetLanguage.code,
+                    modelUsed = if (report.modelUsed.contains("→")) "${report.modelUsed.substringBefore("→").trim()} → $modelUsed" else "${report.modelUsed} → $modelUsed"
+                )
             }
-            val rec = json.optString("recommendation").trim()
-            val sum = json.optString("summary").trim()
-            val tac = json.optString("tacticalAnalysis").trim()
-            val conc = json.optString("conclusion").trim()
-            val translatedProse = "$rec $sum $tac $conc"
-            if (!isLikelyInTargetLanguage(sourceProse, translatedProse, targetLanguage)) {
-                Log.w(TAG, "Report translation from $modelUsed did not pass target-language validation for ${targetLanguage.code}")
-                return null
-            }
-            return report.copy(
-                recommendation = rec.ifBlank { report.recommendation },
-                summary = sum.ifBlank { report.summary },
-                tacticalAnalysis = tac.ifBlank { report.tacticalAnalysis },
-                supportingArguments = arrList("supportingArguments", report.supportingArguments),
-                counterArguments = arrList("counterArguments", report.counterArguments),
-                missingInformation = arrList("missingInformation", report.missingInformation),
-                confidenceExplanation = json.optString("confidenceExplanation").trim().ifBlank { report.confidenceExplanation },
-                riskClassification = json.optString("riskClassification").trim().ifBlank { report.riskClassification },
-                marketsToAvoid = arrList("marketsToAvoid", report.marketsToAvoid),
-                conclusion = conc.ifBlank { report.conclusion },
-                languageCode = targetLanguage.code,
-                modelUsed = if (report.modelUsed.contains("→")) "${report.modelUsed.substringBefore("→").trim()} → $modelUsed" else "${report.modelUsed} → $modelUsed"
+
+            val candidates = listOf(
+                primaryReportTranslatorModel to PRIMARY_MODEL_NAME,
+                fallbackReportTranslatorModel to FALLBACK_MODEL_NAME
             )
-        }
-
-        val candidates = listOf(
-            primaryReportTranslatorModel to PRIMARY_MODEL_NAME,
-            fallbackReportTranslatorModel to FALLBACK_MODEL_NAME
-        )
-        var lastError: Exception? = null
-        for ((index, pair) in candidates.withIndex()) {
-            val (model, modelName) = pair
-            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
-            try {
-                val rawJson = withTimeout(timeoutMs) { streamText(model, prompt) }
-                val parsed = parseTranslated(rawJson, modelName)
-                if (parsed != null) return parsed
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "Report translation timed out on $modelName", e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientFailure(e) && index == 0) throw e
-                lastError = e
-                Log.w(TAG, "Report translation failed on $modelName", e)
+            for ((index, pair) in candidates.withIndex()) {
+                val (model, modelName) = pair
+                val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+                try {
+                    val rawJson = withTimeout(timeoutMs) { streamText(model, prompt) }
+                    val parsed = parseTranslated(rawJson, modelName)
+                    if (parsed != null) return parsed
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    Log.w(TAG, "Report translation timed out on $modelName", e)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Report translation failed on $modelName: ${e.message}")
+                    if (!isTransientFailure(e)) break
+                }
             }
         }
-        throw lastError ?: IllegalStateException("Translation did not return valid $langName text.")
+
+        // Field-by-field HTTP fallback so the report translates reliably even without Gemini/App Check
+        val fieldMap = linkedMapOf<String, String>()
+        if (report.recommendation.isNotBlank()) fieldMap["rec"] = report.recommendation
+        if (report.summary.isNotBlank()) fieldMap["sum"] = report.summary
+        if (report.tacticalAnalysis.isNotBlank()) fieldMap["tac"] = report.tacticalAnalysis
+        if (report.confidenceExplanation.isNotBlank()) fieldMap["conf"] = report.confidenceExplanation
+        if (report.riskClassification.isNotBlank()) fieldMap["risk"] = report.riskClassification
+        if (report.conclusion.isNotBlank()) fieldMap["conc"] = report.conclusion
+        report.supportingArguments.forEachIndexed { i, v -> if (v.isNotBlank()) fieldMap["sup_$i"] = v }
+        report.counterArguments.forEachIndexed { i, v -> if (v.isNotBlank()) fieldMap["cnt_$i"] = v }
+        report.missingInformation.forEachIndexed { i, v -> if (v.isNotBlank()) fieldMap["mis_$i"] = v }
+        report.marketsToAvoid.forEachIndexed { i, v -> if (v.isNotBlank()) fieldMap["av_$i"] = v }
+
+        val tr = PublicTranslator.translateBatch(fieldMap, targetLanguage)
+        val combinedTranslated = listOfNotNull(tr["rec"], tr["sum"], tr["tac"], tr["conc"]).joinToString(" ")
+        if (tr.isEmpty() || !PublicTranslator.isInTargetScript(sourceProse, combinedTranslated, targetLanguage)) {
+            throw lastError ?: IllegalStateException("Translation did not return valid $langName text.")
+        }
+        return report.copy(
+            recommendation = tr["rec"] ?: report.recommendation,
+            summary = tr["sum"] ?: report.summary,
+            tacticalAnalysis = tr["tac"] ?: report.tacticalAnalysis,
+            supportingArguments = report.supportingArguments.mapIndexed { i, v -> tr["sup_$i"] ?: v },
+            counterArguments = report.counterArguments.mapIndexed { i, v -> tr["cnt_$i"] ?: v },
+            missingInformation = report.missingInformation.mapIndexed { i, v -> tr["mis_$i"] ?: v },
+            confidenceExplanation = tr["conf"] ?: report.confidenceExplanation,
+            riskClassification = tr["risk"] ?: report.riskClassification,
+            marketsToAvoid = report.marketsToAvoid.mapIndexed { i, v -> tr["av_$i"] ?: v },
+            conclusion = tr["conc"] ?: report.conclusion,
+            languageCode = targetLanguage.code,
+            modelUsed = if (report.modelUsed.contains("→")) "${report.modelUsed.substringBefore("→").trim()} → Translated" else "${report.modelUsed} → Translated"
+        )
     }
 
     suspend fun translate15MarketOutput(
         output: AiFifteenMarketOutput,
         targetLanguage: AppLanguage,
-        force: Boolean = false
+        force: Boolean = false,
+        allowGemini: Boolean = true
     ): AiFifteenMarketOutput {
         if (!force && output.languageCode == targetLanguage.code) return output
         val langName = targetLanguageLabel(targetLanguage)
@@ -876,7 +935,7 @@ OUTPUT LANGUAGE: $langName
         val allTranslated = mutableMapOf<String, String>()
         items.entries.chunked(24).forEach { chunk ->
             val map = chunk.associate { it.key to it.value }
-            val res = translateTexts(map, targetLanguage)
+            val res = translateTexts(map, targetLanguage, allowGemini = allowGemini)
             allTranslated.putAll(res)
         }
         if (allTranslated.isEmpty()) {

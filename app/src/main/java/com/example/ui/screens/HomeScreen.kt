@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +67,7 @@ import com.example.domain.model.BettingSlip
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchStatus
+import com.example.domain.model.NewsArticle
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
 import com.example.ui.components.DualConfidenceMeters
@@ -80,6 +82,7 @@ import com.example.ui.components.TeamLogoPair
 import com.example.ui.components.findTeamLogos
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.goalBinAnimatedEntry
 import kotlin.math.roundToInt
 
 @Composable
@@ -91,7 +94,9 @@ fun HomeScreen(
     onNavigateToMatches: () -> Unit,
     onNavigateToSlips: () -> Unit,
     onNavigateToStandings: () -> Unit = {},
-    onOpenCompareTeams: () -> Unit = {}
+    onOpenCompareTeams: () -> Unit = {},
+    onTranslateAllNews: () -> Unit = {},
+    onTranslateNewsArticle: (NewsArticle) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -118,6 +123,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .fillMaxWidth()
+                    .goalBinAnimatedEntry(index = 0, triggerKey = "home_hero")
                     .clip(RoundedCornerShape(22.dp))
                     .border(1.dp, ext.positive.copy(alpha = 0.30f), RoundedCornerShape(22.dp))
             ) {
@@ -269,7 +275,9 @@ fun HomeScreen(
         // Unified 4-Column KPI + League Table Card (exact reference layout)
         item {
             GoalBinCard(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .goalBinAnimatedEntry(index = 1, triggerKey = "home_kpi"),
                 accentBorderColor = ext.border
             ) {
                 Row(
@@ -332,6 +340,7 @@ fun HomeScreen(
             GoalBinCard(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
+                    .goalBinAnimatedEntry(index = 2, triggerKey = "home_compare")
                     .testTag("home_compare_teams_card"),
                 accentBorderColor = ext.positive.copy(alpha = 0.35f),
                 onClick = onOpenCompareTeams
@@ -402,12 +411,15 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(latestSlipsByTier, key = { it.id }) { slip ->
+                        val slipIdx = latestSlipsByTier.indexOf(slip)
                         SlipPreviewCard(
                             slip = slip,
                             fixtures = state.fixtures,
                             language = lang,
                             onClick = onNavigateToSlips,
-                            modifier = Modifier.animateItem()
+                            modifier = Modifier
+                                .animateItem()
+                                .goalBinAnimatedEntry(index = slipIdx, triggerKey = "home_slip_${slip.id}")
                         )
                     }
                 }
@@ -420,10 +432,12 @@ fun HomeScreen(
                 SectionHeader(title = s.liveNow, actionLabel = s.viewAll, onAction = onNavigateToMatches)
             }
             items(liveFixtures.take(3), key = { "live_${it.id}" }) { f ->
+                val liveIdx = liveFixtures.indexOf(f).coerceAtLeast(0)
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
                         .animateItem()
+                        .goalBinAnimatedEntry(index = liveIdx, triggerKey = "home_live_${f.id}")
                 ) {
                     CompactLiveMatchRow(
                         fixture = f,
@@ -452,6 +466,7 @@ fun HomeScreen(
             }
         } else {
             items(state.topOpportunities.take(5), key = { "${it.fixtureId}_${it.marketKey}_${it.selectionKey}" }) { opp ->
+                val oppIdx = state.topOpportunities.indexOf(opp).coerceAtLeast(0)
                 val matchedFixture = state.fixtures.firstOrNull { it.id == opp.fixtureId }
                 val (homeLogo, awayLogo) = findTeamLogos(state.fixtures, opp.fixtureId, opp.homeTeam, opp.awayTeam)
                 OpportunityCard(
@@ -463,7 +478,9 @@ fun HomeScreen(
                     onClick = {
                         matchedFixture?.let(onOpenFixture)
                     },
-                    modifier = Modifier.animateItem()
+                    modifier = Modifier
+                        .animateItem()
+                        .goalBinAnimatedEntry(index = oppIdx, triggerKey = "home_opp_${opp.fixtureId}_${opp.selectionKey}")
                 )
             }
         }
@@ -479,12 +496,39 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SectionHeaderTitleOnly(title = s.latestNews, modifier = Modifier.weight(1f))
-                    if (state.isTranslating && lang != AppLanguage.ENGLISH) {
-                        StatusPill(s.translatingWithAi, ext.modelContainer, ext.modelAccent)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (state.isTranslating && lang != AppLanguage.ENGLISH) {
+                            StatusPill(s.extras.translatingNowLabel, ext.modelContainer, ext.modelAccent)
+                        }
+                        if (lang != AppLanguage.ENGLISH) {
+                            IconButton(
+                                onClick = onTranslateAllNews,
+                                enabled = !state.isTranslating,
+                                modifier = Modifier.testTag("home_translate_all_news_btn")
+                            ) {
+                                if (state.isTranslating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ext.modelAccent
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Translate,
+                                        contentDescription = s.extras.translateAllBtn,
+                                        tint = ext.modelAccent
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
             items(state.news.take(8), key = { "news_${it.id}" }) { article ->
+                val newsIdx = state.news.indexOf(article).coerceAtLeast(0)
                 val trTitle = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_t_${article.id}"] else null
                 val trSummary = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_s_${article.id}"] else null
                 val isTranslated = trTitle != null || trSummary != null
@@ -493,7 +537,8 @@ fun HomeScreen(
                 GoalBinCard(
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
-                        .animateItem(),
+                        .animateItem()
+                        .goalBinAnimatedEntry(index = newsIdx, triggerKey = "home_news_${article.id}_${lang.code}"),
                     accentBorderColor = ext.border,
                     onClick = {
                         if (article.sourceUrl.isNotBlank()) {
@@ -519,9 +564,23 @@ fun HomeScreen(
                             }
                         }
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (lang != AppLanguage.ENGLISH) {
+                                IconButton(
+                                    onClick = { onTranslateNewsArticle(article) },
+                                    enabled = !state.isTranslating,
+                                    modifier = Modifier.testTag("translate_news_btn_${article.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Translate,
+                                        contentDescription = s.extras.translateAllBtn,
+                                        tint = if (isTranslated) ext.positive else ext.modelAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                             if (article.publishedAtUtc > 0L) {
                                 Text(
                                     text = LocalizedFormatter.formatDateTime(article.publishedAtUtc, lang),
@@ -530,6 +589,7 @@ fun HomeScreen(
                                     maxLines = 1
                                 )
                             }
+                            Spacer(Modifier.width(4.dp))
                             Icon(
                                 Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = article.sourceName,

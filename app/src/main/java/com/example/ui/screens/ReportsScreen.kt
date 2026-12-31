@@ -72,6 +72,7 @@ import com.example.ui.components.findTeamLogos
 import com.example.ui.components.splitMatchTitleTeams
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.goalBinAnimatedEntry
 import kotlin.math.roundToInt
 
 private sealed interface PendingDeleteTarget {
@@ -262,7 +263,10 @@ private fun TrackedBetsTabContent(
     ) {
         // PitchIQ Performance Arc Gauge + Headline KPIs
         item {
-            GoalBinCard(accentBorderColor = ext.positive.copy(alpha = 0.28f)) {
+            GoalBinCard(
+                accentBorderColor = ext.positive.copy(alpha = 0.28f),
+                modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "reports_kpi")
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -339,8 +343,11 @@ private fun TrackedBetsTabContent(
                 val badgeAccent = if (isNoBet) ext.warning else ext.positive
                 val badgeBg = if (isNoBet) ext.warningContainer else ext.positiveContainer
                 val parsedTeams = splitMatchTitleTeams(matchTitle)
+                val repIdx = state.savedReports.indexOfFirst { it.second.generatedAtUtc == report.generatedAtUtc }.coerceAtLeast(0)
                 GoalBinCard(
-                    modifier = Modifier.animateItem(),
+                    modifier = Modifier
+                        .animateItem()
+                        .goalBinAnimatedEntry(index = repIdx, triggerKey = "rep_${report.generatedAtUtc}_${lang.code}"),
                     accentBorderColor = badgeAccent.copy(alpha = 0.35f)
                 ) {
                     Row(
@@ -423,8 +430,13 @@ private fun TrackedBetsTabContent(
                 val mLoc = DynamicTextLocalizer.marketName(pred.marketKey, pred.marketName, s)
                 val sLoc = DynamicTextLocalizer.selectionLabel(pred.marketKey, pred.selectionKey, pred.selectionLabel, s)
 
+                val predIdx = state.predictions.indexOf(pred).coerceAtLeast(0)
                 val (hLogo, aLogo) = findTeamLogos(state.fixtures, pred.fixtureId, pred.homeTeam, pred.awayTeam)
-                GoalBinCard(modifier = Modifier.animateItem()) {
+                GoalBinCard(
+                    modifier = Modifier
+                        .animateItem()
+                        .goalBinAnimatedEntry(index = predIdx, triggerKey = "pred_${pred.id}")
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -537,7 +549,10 @@ private fun TrackedSlipsTabContent(
     ) {
         // PitchIQ Hit-Rate Arc Gauge + Headline KPIs
         item {
-            GoalBinCard(accentBorderColor = ext.positive.copy(alpha = 0.28f)) {
+            GoalBinCard(
+                accentBorderColor = ext.positive.copy(alpha = 0.28f),
+                modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "slips_reports_kpi")
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -609,8 +624,11 @@ private fun TrackedSlipsTabContent(
                 }
                 val (badgeLabel, bg, fg) = settlementStyle(overallOutcome, s, ext)
 
+                val slipIdx = slips.indexOf(slip).coerceAtLeast(0)
                 GoalBinCard(
-                    modifier = Modifier.animateItem(),
+                    modifier = Modifier
+                        .animateItem()
+                        .goalBinAnimatedEntry(index = slipIdx, triggerKey = "tracked_slip_${slip.id}"),
                     accentBorderColor = tierColor.copy(alpha = 0.38f)
                 ) {
                     Row(

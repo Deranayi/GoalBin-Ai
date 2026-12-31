@@ -53,6 +53,7 @@ import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StandingsSection
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.GoalBinThemeDefaults
+import com.example.ui.theme.goalBinAnimatedEntry
 
 @Composable
 fun MatchesScreen(
@@ -252,12 +253,18 @@ fun MatchesScreen(
                             title = s.noMatchesTitle,
                             body = s.noMatchesBody,
                             actionLabel = s.refresh,
-                            onAction = onRefresh
+                            onAction = onRefresh,
+                            modifier = Modifier.goalBinAnimatedEntry(index = 0, triggerKey = "matches_empty")
                         )
                     }
                 } else {
                     items(fixtures, key = { it.id }) { fixture ->
-                        Box(modifier = Modifier.animateItem()) {
+                        val fxIdx = fixtures.indexOf(fixture).coerceAtLeast(0)
+                        Box(
+                            modifier = Modifier
+                                .animateItem()
+                                .goalBinAnimatedEntry(index = fxIdx, triggerKey = "fx_${fixture.id}_${state.activeFilter.name}")
+                        ) {
                             FixtureRowCard(
                                 fixture = fixture,
                                 language = lang,
