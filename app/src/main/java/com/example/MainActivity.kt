@@ -78,6 +78,7 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.ui.GoalBinViewModel
 import com.example.ui.screens.AiAssistantSheet
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CompareTeamsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MatchDetailScreen
 import com.example.ui.screens.MatchesScreen
@@ -124,6 +125,8 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
     val isLoadingAnalysis by vm.isLoadingAnalysis.collectAsStateWithLifecycle()
     val aiReportState by vm.aiReportState.collectAsStateWithLifecycle()
     val fifteenMarketState by vm.fifteenMarketState.collectAsStateWithLifecycle()
+    val isTranslatingReport by vm.isTranslatingReport.collectAsStateWithLifecycle()
+    val compareResult by vm.compareResult.collectAsStateWithLifecycle()
     val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
     val isChatStreaming by vm.isChatStreaming.collectAsStateWithLifecycle()
     val isCloudSyncing by vm.isCloudSyncing.collectAsStateWithLifecycle()
@@ -194,6 +197,7 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
 
     var currentTab by remember { mutableStateOf(AppDestination.HOME) }
     var showAssistant by remember { mutableStateOf(false) }
+    var showCompareTeams by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentTab) {
         if (currentTab == AppDestination.SETTINGS) {
@@ -250,11 +254,14 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                             defaultStakeUnit = state.settings.stakeUnit,
                             translatedTexts = state.translatedTexts,
                             isTranslating = state.isTranslating,
+                            isTranslatingReport = isTranslatingReport,
                             trackedPredictionKeys = state.trackedPredictionKeys,
                             onBack = { vm.clearSelectedAnalysis() },
                             onToggleFavorite = { vm.toggleFavorite(selectedAnalysis!!.fixture) },
                             onGenerateAiReport = { vm.generateAiReportForCurrent() },
                             onGenerate15Markets = { vm.generate15MarketAnalysisForCurrent() },
+                            onTranslateAiReport = { vm.translateCurrentAiReport() },
+                            onTranslate15Markets = { vm.translateCurrent15Markets() },
                             onTrackMarket = { market ->
                                 vm.trackMarket(selectedAnalysis!!.fixture, market) { ok ->
                                     Toast.makeText(context, if (ok) s.betAddedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
@@ -269,6 +276,32 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                 vm.clearSelectedAnalysis()
                                 currentTab = AppDestination.MATCHES
                                 vm.openStandingsForLeague(slug, teams)
+                            }
+                        )
+                    }
+                }
+            } else if (showCompareTeams) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    floatingActionButton = {
+                        PitchIqAiFab(
+                            contentDescription = s.aiAssistantTitle,
+                            onClick = { showAssistant = true }
+                        )
+                    }
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        CompareTeamsScreen(
+                            state = state,
+                            compareResult = compareResult,
+                            onBack = {
+                                showCompareTeams = false
+                            },
+                            onCheckBestOptions = { home, away ->
+                                vm.analyzeCompareTeams(home, away)
+                            },
+                            onGenerateAiVerdict = {
+                                vm.generateCompareAiVerdict()
                             }
                         )
                     }
@@ -345,6 +378,9 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                     onNavigateToStandings = {
                                         currentTab = AppDestination.MATCHES
                                         vm.openStandingsForLeague(null)
+                                    },
+                                    onOpenCompareTeams = {
+                                        showCompareTeams = true
                                     }
                                 )
                                 AppDestination.MATCHES -> MatchesScreen(
@@ -357,7 +393,8 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                     onOpenFixture = { vm.openFixtureAnalysis(it) },
                                     onToggleFavorite = { vm.toggleFavorite(it) },
                                     onSetShowStandings = { vm.setMatchesShowStandings(it) },
-                                    onSelectStandingsLeague = { slug, force -> vm.selectStandingsLeague(slug, force) }
+                                    onSelectStandingsLeague = { slug, force -> vm.selectStandingsLeague(slug, force) },
+                                    onOpenCompareTeams = { showCompareTeams = true }
                                 )
                                 AppDestination.SLIPS -> SlipsScreen(
                                     state = state,

@@ -482,11 +482,11 @@ USER QUESTION: $userQuestion
         items: Map<String, String>,
         targetLanguage: AppLanguage
     ): Map<String, String> {
-        if (items.isEmpty() || targetLanguage == AppLanguage.ENGLISH) return emptyMap()
+        if (items.isEmpty()) return emptyMap()
         val langName = when (targetLanguage) {
             AppLanguage.PERSIAN -> "Persian (Farsi)"
             AppLanguage.SORANI -> "Kurdish Sorani (standard Sorani Arabic script)"
-            AppLanguage.ENGLISH -> return emptyMap()
+            AppLanguage.ENGLISH -> "English"
         }
         val payload = org.json.JSONArray()
         items.entries.take(24).forEach { (id, text) ->
@@ -497,7 +497,7 @@ USER QUESTION: $userQuestion
             )
         }
         val prompt = """
-Translate every item's "text" field strictly into $langName. Return the exact same "id" for each item.
+Translate every item's "text" field strictly into $langName. Return the exact same "id" for each item. If an item is already in $langName, keep it clean and natural in $langName.
 
 INPUT:
 $payload
@@ -531,6 +531,151 @@ $payload
         } catch (e: Exception) {
             Log.e(TAG, "Batch translation failed", e)
             emptyMap()
+        }
+    }
+
+    suspend fun translateAiReport(
+        report: AiReportOutput,
+        targetLanguage: AppLanguage
+    ): AiReportOutput {
+        if (report.languageCode == targetLanguage.code) return report
+        val langName = when (targetLanguage) {
+            AppLanguage.ENGLISH -> "English"
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
+        }
+        val sourceJson = JSONObject()
+            .put("recommendation", report.recommendation)
+            .put("summary", report.summary)
+            .put("tacticalAnalysis", report.tacticalAnalysis)
+            .put("supportingArguments", org.json.JSONArray(report.supportingArguments))
+            .put("counterArguments", org.json.JSONArray(report.counterArguments))
+            .put("missingInformation", org.json.JSONArray(report.missingInformation))
+            .put("confidenceExplanation", report.confidenceExplanation)
+            .put("riskClassification", report.riskClassification)
+            .put("marketsToAvoid", org.json.JSONArray(report.marketsToAvoid))
+            .put("conclusion", report.conclusion)
+
+        val prompt = """
+Translate this entire structured football analytics JSON report accurately and naturally into $langName.
+Preserve every number, percentage, decimal odds, team name, player name, and standard acronym (xG, BTTS, 1X2, DNB, EV, LOW, MEDIUM, HIGH).
+Do NOT add, remove, or invent any analytical claims.
+
+SOURCE REPORT JSON:
+$sourceJson
+        """.trimIndent()
+
+        val (rawJson, modelUsed) = runWithFallback(fallbackReportModel, fallbackReportModel) { model, modelName ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString() to modelName
+        }
+
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("AI returned an empty translated report.")
+        }
+
+        val json = JSONObject(rawJson)
+        fun arrList(key: String, fallback: List<String>): List<String> {
+            val arr = json.optJSONArray(key) ?: return fallback
+            val out = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+            return if (out.isNotEmpty()) out else fallback
+        }
+
+        return report.copy(
+            recommendation = json.optString("recommendation").ifBlank { report.recommendation },
+            summary = json.optString("summary").ifBlank { report.summary },
+            tacticalAnalysis = json.optString("tacticalAnalysis").ifBlank { report.tacticalAnalysis },
+            supportingArguments = arrList("supportingArguments", report.supportingArguments),
+            counterArguments = arrList("counterArguments", report.counterArguments),
+            missingInformation = arrList("missingInformation", report.missingInformation),
+            confidenceExplanation = json.optString("confidenceExplanation").ifBlank { report.confidenceExplanation },
+            riskClassification = json.optString("riskClassification").ifBlank { report.riskClassification },
+            marketsToAvoid = arrList("marketsToAvoid", report.marketsToAvoid),
+            conclusion = json.optString("conclusion").ifBlank { report.conclusion },
+            languageCode = targetLanguage.code,
+            modelUsed = "${report.modelUsed} → $modelUsed"
+        )
+    }
+
+    suspend fun translate15MarketOutput(
+        output: AiFifteenMarketOutput,
+        targetLanguage: AppLanguage
+    ): AiFifteenMarketOutput {
+        if (output.languageCode == targetLanguage.code) return output
+        val langName = when (targetLanguage) {
+            AppLanguage.ENGLISH -> "English"
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
+        }
+        val items = linkedMapOf<String, String>()
+        if (output.overview.isNotBlank()) items["ov"] = output.overview
+        output.markets.forEachIndexed { idx, m ->
+            items["mn_$idx"] = m.marketName
+            items["sl_$idx"] = m.selection
+            if (m.reasoning.isNotBlank()) items["rs_$idx"] = m.reasoning
+        }
+        val allTranslated = mutableMapOf<String, String>()
+        items.entries.chunked(24).forEach { chunk ->
+            val map = chunk.associate { it.key to it.value }
+            val res = translateTexts(map, targetLanguage)
+            allTranslated.putAll(res)
+        }
+        if (allTranslated.isEmpty()) {
+            throw IllegalStateException("Could not translate 15-market analysis to $langName.")
+        }
+        return output.copy(
+            overview = allTranslated["ov"] ?: output.overview,
+            markets = output.markets.mapIndexed { idx, m ->
+                m.copy(
+                    marketName = allTranslated["mn_$idx"] ?: m.marketName,
+                    selection = allTranslated["sl_$idx"] ?: m.selection,
+                    reasoning = allTranslated["rs_$idx"] ?: m.reasoning
+                )
+            },
+            languageCode = targetLanguage.code
+        )
+    }
+
+    suspend fun generateMatchupVerdict(
+        analysis: MatchAnalysis,
+        safeOptions: List<EvaluatedMarket>,
+        normalOptions: List<EvaluatedMarket>,
+        riskyOptions: List<EvaluatedMarket>,
+        language: AppLanguage
+    ): String {
+        val langName = when (language) {
+            AppLanguage.ENGLISH -> "English"
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
+        }
+        val f = analysis.fixture
+        fun fmtTier(list: List<EvaluatedMarket>) = list.take(3).joinToString("; ") {
+            "${it.marketName}: ${it.selectionLabel} (${pct(it.estimatedProbability)}, fair ${d2(it.fairOdds)})"
+        }.ifBlank { "None" }
+
+        val prompt = """
+Write a concise, practical matchup verdict (max 5 short sentences) strictly in $langName for comparing these two football teams.
+Explain the safest option, the balanced normal option, and the slightly risky higher-odds option, noting data limits clearly without guaranteeing wins.
+
+MATCHUP: ${f.homeTeam.name} vs ${f.awayTeam.name} (${f.leagueName})
+Home xG: ${d2(analysis.expectedHomeGoals)} | Away xG: ${d2(analysis.expectedAwayGoals)}
+1X2 Probs: Home ${pct(analysis.homeWinProb)} | Draw ${pct(analysis.drawProb)} | Away ${pct(analysis.awayWinProb)}
+BTTS Yes: ${pct(analysis.bttsYesProb)} | Over 2.5: ${pct(analysis.over25Prob)}
+Data Confidence: ${analysis.dataConfidence}/100 | Prediction Confidence: ${analysis.predictionConfidence}/100
+SAFE options: ${fmtTier(safeOptions)}
+NORMAL options: ${fmtTier(normalOptions)}
+SLIGHTLY RISKY options: ${fmtTier(riskyOptions)}
+        """.trimIndent()
+
+        return runWithFallback(primaryChatModel, fallbackChatModel) { model, _ ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString().trim()
         }
     }
 

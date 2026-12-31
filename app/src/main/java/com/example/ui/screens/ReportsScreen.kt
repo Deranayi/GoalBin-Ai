@@ -325,6 +325,12 @@ private fun TrackedBetsTabContent(
         if (state.savedReports.isNotEmpty()) {
             item { ReportsSectionHeader(s.savedReports, ext.modelAccent) }
             items(state.savedReports) { (matchTitle, report) ->
+                val keyBase = "rep_${report.generatedAtUtc}"
+                val trRec = if (report.languageCode != lang.code) state.translatedTexts["${keyBase}_rec"] else null
+                val trSum = if (report.languageCode != lang.code) state.translatedTexts["${keyBase}_sum"] else null
+                val shownRec = trRec ?: report.recommendation
+                val shownSum = trSum ?: report.summary
+                val isTranslated = trRec != null || trSum != null
                 val isNoBet = report.recommendation.contains("NO BET", ignoreCase = true) ||
                     report.recommendation.contains("AVOID", ignoreCase = true)
                 val badgeAccent = if (isNoBet) ext.warning else ext.positive
@@ -337,20 +343,25 @@ private fun TrackedBetsTabContent(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(matchTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                            StatusPill(
-                                text = report.recommendation,
-                                containerColor = badgeBg,
-                                contentColor = badgeAccent
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                StatusPill(
+                                    text = shownRec,
+                                    containerColor = badgeBg,
+                                    contentColor = badgeAccent
+                                )
+                                if (isTranslated) {
+                                    StatusPill(s.aiTranslatedBadge, ext.modelContainer, ext.modelAccent)
+                                }
+                            }
                         }
                         IconButton(onClick = {
                             val pdf = ExportUtils.exportReportPdf(
                                 context,
                                 "report_${matchTitle.hashCode()}",
                                 matchTitle,
-                                "${report.modelUsed} · ${report.languageCode.uppercase()}",
+                                "${report.modelUsed} · ${lang.code.uppercase()}",
                                 listOf(
-                                    s.pdfSummary to listOf(report.summary),
+                                    s.pdfSummary to listOf(shownSum),
                                     s.pdfTactical to listOf(report.tacticalAnalysis),
                                     s.pdfConclusion to listOf(report.conclusion)
                                 )
@@ -360,12 +371,12 @@ private fun TrackedBetsTabContent(
                             Icon(Icons.Default.PictureAsPdf, contentDescription = s.exportPdf, tint = ext.modelAccent)
                         }
                     }
-                    if (report.summary.isNotBlank()) {
+                    if (shownSum.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = report.summary,
+                            text = shownSum,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
@@ -73,6 +74,7 @@ import com.example.ui.components.RiskBadge
 import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StadiumRadarOverlay
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TeamBadge
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import kotlin.math.roundToInt
@@ -85,7 +87,8 @@ fun HomeScreen(
     onToggleFavorite: (FixtureSummary) -> Unit,
     onNavigateToMatches: () -> Unit,
     onNavigateToSlips: () -> Unit,
-    onNavigateToStandings: () -> Unit = {}
+    onNavigateToStandings: () -> Unit = {},
+    onOpenCompareTeams: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -225,7 +228,7 @@ fun HomeScreen(
                             Text(
                                 text = "${s.extras.lastUpdatedLabel}: ${LocalizedFormatter.formatDateTime(state.lastSyncUtc, lang)}",
                                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                color = ext.positive.copy(alpha = 0.92f),
+                                color = Color.White.copy(alpha = 0.90f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -321,6 +324,60 @@ fun HomeScreen(
             }
         }
 
+        // Compare Two Teams Quick Access Card
+        item {
+            GoalBinCard(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .testTag("home_compare_teams_card"),
+                accentBorderColor = ext.positive.copy(alpha = 0.35f),
+                onClick = onOpenCompareTeams
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ext.positiveContainer)
+                            .border(1.dp, ext.positive.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.CompareArrows,
+                            contentDescription = s.extras.compareTeamsTitle,
+                            tint = ext.positive,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = s.extras.compareTeamsTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = s.extras.compareTeamsSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    StatusPill(
+                        text = s.extras.compareTeamsCta,
+                        containerColor = ext.positiveContainer,
+                        contentColor = ext.positive
+                    )
+                }
+            }
+        }
+
         // Loading Skeleton
         if (state.isSyncing && state.fixtures.isEmpty()) {
             items(3) {
@@ -382,11 +439,14 @@ fun HomeScreen(
             }
         } else {
             items(state.topOpportunities.take(5), key = { "${it.fixtureId}_${it.marketKey}_${it.selectionKey}" }) { opp ->
+                val matchedFixture = state.fixtures.firstOrNull { it.id == opp.fixtureId }
                 OpportunityCard(
                     market = opp,
+                    homeLogoUrl = matchedFixture?.homeTeam?.logoUrl,
+                    awayLogoUrl = matchedFixture?.awayTeam?.logoUrl,
                     language = lang,
                     onClick = {
-                        state.fixtures.firstOrNull { it.id == opp.fixtureId }?.let(onOpenFixture)
+                        matchedFixture?.let(onOpenFixture)
                     }
                 )
             }
@@ -590,7 +650,7 @@ private fun CompactLiveMatchRow(
                     Text(
                         text = "${(homeProbShare * 100).roundToInt()}%",
                         style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                        color = ext.positive
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
                     )
                 }
             }
@@ -688,7 +748,7 @@ private fun SlipPreviewCard(
             Text(
                 text = "${s.combinedProb}: ${slip.combinedProbability?.let { LocalizedFormatter.formatPercent(it * 100, language) } ?: "—"}",
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
-                color = accent,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -699,6 +759,8 @@ private fun SlipPreviewCard(
 @Composable
 private fun OpportunityCard(
     market: EvaluatedMarket,
+    homeLogoUrl: String?,
+    awayLogoUrl: String?,
     language: AppLanguage,
     onClick: () -> Unit
 ) {
@@ -719,21 +781,36 @@ private fun OpportunityCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "${market.homeTeam} ${s.vsLabel} ${market.awayTeam}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    "${market.leagueName} · ${DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    TeamBadge(market.homeTeam, homeLogoUrl, 26)
+                    TeamBadge(market.awayTeam, awayLogoUrl, 26)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "${market.homeTeam} ${s.vsLabel} ${market.awayTeam}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${market.leagueName} · ${DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+            Spacer(Modifier.width(6.dp))
             RiskBadge(market.riskLevel)
         }
         Spacer(Modifier.height(8.dp))

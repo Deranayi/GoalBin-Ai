@@ -100,11 +100,14 @@ fun MatchDetailScreen(
     defaultStakeUnit: Double = 10.0,
     translatedTexts: Map<String, String> = emptyMap(),
     isTranslating: Boolean = false,
+    isTranslatingReport: Boolean = false,
     trackedPredictionKeys: Set<String> = emptySet(),
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onGenerateAiReport: () -> Unit,
     onGenerate15Markets: () -> Unit = {},
+    onTranslateAiReport: () -> Unit = {},
+    onTranslate15Markets: () -> Unit = {},
     onTrackMarket: (EvaluatedMarket) -> Unit = {},
     onRemoveTrackedMarket: (String) -> Unit = {},
     onViewLeagueStandings: (String, Set<String>) -> Unit = { _, _ -> }
@@ -579,10 +582,11 @@ fun MatchDetailScreen(
                             GoalBinCard {
                                 Text(s.evtRejectedMarkets, style = MaterialTheme.typography.titleSmall, color = ext.danger)
                                 Spacer(Modifier.height(6.dp))
-                                analysis.rejectedMarkets.forEach { (m, reason) ->
+                                analysis.rejectedMarkets.forEachIndexed { idx, (m, reason) ->
                                     val mLoc = DynamicTextLocalizer.marketName(m.marketKey, m.marketName, s)
                                     val sLoc = DynamicTextLocalizer.selectionLabel(m.marketKey, m.selectionKey, m.selectionLabel, s, f.homeTeam.shortName, f.awayTeam.shortName)
-                                    Text("• $mLoc ($sLoc): ${DynamicTextLocalizer.rejectedReason(reason, s)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val trReason = translatedTexts["rej_${f.id}_$idx"] ?: DynamicTextLocalizer.rejectedReason(reason, s)
+                                    Text("• $mLoc ($sLoc): $trReason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
                                 }
                             }
                         }
@@ -679,9 +683,32 @@ fun MatchDetailScreen(
                         }
                         is AiReportUiState.Success -> {
                             val r = aiReportState.report
+                            val needsTranslation = r.languageCode != language.code
                             item {
                                 GoalBinCard {
-                                    StatusPill(r.modelUsed, ext.modelContainer, ext.modelAccent)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            StatusPill(r.modelUsed, ext.modelContainer, ext.modelAccent)
+                                            if (isTranslatingReport) {
+                                                StatusPill(s.extras.translatingReportNotice, ext.infoContainer, ext.info)
+                                            }
+                                        }
+                                        if (needsTranslation && !isTranslatingReport) {
+                                            OutlinedButton(
+                                                onClick = onTranslateAiReport,
+                                                border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
+                                                modifier = Modifier.testTag("translate_ai_report_btn")
+                                            ) {
+                                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.modelAccent)
+                                                Spacer(Modifier.size(4.dp))
+                                                Text(s.extras.aiTranslateReportBtn, style = MaterialTheme.typography.labelMedium, color = ext.modelAccent)
+                                            }
+                                        }
+                                    }
                                     Spacer(Modifier.height(8.dp))
                                     Text(r.recommendation, style = MaterialTheme.typography.titleMedium, color = ext.positive)
                                     Spacer(Modifier.height(8.dp))
@@ -760,12 +787,30 @@ fun MatchDetailScreen(
                         }
                         is FifteenMarketUiState.Success -> {
                             val out = fifteenMarketState.output
-                            if (out.overview.isNotBlank()) {
+                            val needs15Trans = out.languageCode != language.code
+                            if (out.overview.isNotBlank() || needs15Trans) {
                                 item {
                                     GoalBinCard {
-                                        StatusPill(out.modelUsed, ext.modelContainer, ext.modelAccent)
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(out.overview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            StatusPill(out.modelUsed, ext.modelContainer, ext.modelAccent)
+                                            if (needs15Trans && !isTranslatingReport) {
+                                                OutlinedButton(
+                                                    onClick = onTranslate15Markets,
+                                                    border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
+                                                    modifier = Modifier.testTag("translate_15_markets_btn")
+                                                ) {
+                                                    Text(s.extras.aiTranslateReportBtn, style = MaterialTheme.typography.labelMedium, color = ext.modelAccent)
+                                                }
+                                            }
+                                        }
+                                        if (out.overview.isNotBlank()) {
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(out.overview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f))
+                                        }
                                     }
                                 }
                             }
@@ -1058,7 +1103,7 @@ private fun FifteenMarketPredictionCard(
             Text(
                 text = "${LocalizedFormatter.formatPercent(item.modelProbPercent, language, 1)} · @${LocalizedFormatter.formatDecimal(item.fairOdds, language)}",
                 style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
-                color = ext.positive
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
             )
         }
         Spacer(Modifier.height(6.dp))

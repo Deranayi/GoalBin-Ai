@@ -62,6 +62,37 @@ sealed interface FifteenMarketUiState {
     data class Error(val message: String) : FifteenMarketUiState
 }
 
+data class CompareTeamOption(
+    val id: String,
+    val name: String,
+    val shortName: String,
+    val leagueName: String,
+    val leagueSlug: String,
+    val logoUrl: String? = null,
+    val form: String? = null,
+    val leagueRank: Int? = null,
+    val played: Int? = null,
+    val wins: Int? = null,
+    val draws: Int? = null,
+    val losses: Int? = null,
+    val goalsFor: Int? = null,
+    val goalsAgainst: Int? = null,
+    val points: Int? = null,
+    val isCustom: Boolean = false
+)
+
+data class CompareTeamsResult(
+    val analysis: MatchAnalysis,
+    val safeOptions: List<EvaluatedMarket>,
+    val normalOptions: List<EvaluatedMarket>,
+    val slightlyRiskyOptions: List<EvaluatedMarket>,
+    val isExistingFixture: Boolean,
+    val isCustomMatchup: Boolean,
+    val aiVerdict: String? = null,
+    val isGeneratingVerdict: Boolean = false,
+    val verdictError: String? = null
+)
+
 enum class FixtureFilter { ALL, LIVE, UPCOMING, FINISHED, FAVORITES }
 
 data class MainUiState(
@@ -134,6 +165,12 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
     private val _fifteenMarketState = MutableStateFlow<FifteenMarketUiState>(FifteenMarketUiState.Idle)
     val fifteenMarketState: StateFlow<FifteenMarketUiState> = _fifteenMarketState.asStateFlow()
+
+    private val _isTranslatingReport = MutableStateFlow(false)
+    val isTranslatingReport: StateFlow<Boolean> = _isTranslatingReport.asStateFlow()
+
+    private val _compareResult = MutableStateFlow<CompareTeamsResult?>(null)
+    val compareResult: StateFlow<CompareTeamsResult?> = _compareResult.asStateFlow()
 
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
@@ -227,12 +264,8 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         )
     }.combine(translationState) { base, (cache, busy) ->
         val prefix = "${base.settings.language.code}|"
-        val localized = if (base.settings.language == AppLanguage.ENGLISH) {
-            emptyMap()
-        } else {
-            cache.filterKeys { it.startsWith(prefix) }
-                .mapKeys { it.key.removePrefix(prefix) }
-        }
+        val localized = cache.filterKeys { it.startsWith(prefix) }
+            .mapKeys { it.key.removePrefix(prefix) }
         base.copy(
             translatedTexts = localized,
             isTranslating = busy
@@ -292,20 +325,36 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             combine(
                 prefsRepo.settingsFlow.map { it.language },
                 repository.newsFlow,
-                _selectedAnalysis
-            ) { lang, news, analysis -> Triple(lang, news, analysis) }
-                .collect { (lang, news, analysis) ->
-                    translateDynamicContent(lang, news, analysis)
-                }
+                _selectedAnalysis,
+                repository.reportsFlow,
+                repository.slipsFlow
+            ) { lang, news, analysis, reports, slips ->
+                TranslationSnapshot(lang, news, analysis, reports.map { it.second }, slips)
+            }.collect { snap ->
+                translateDynamicContent(snap.lang, snap.news, snap.analysis, snap.reports, snap.slips)
+            }
         }
     }
+
+    private data class TranslationSnapshot(
+        val lang: AppLanguage,
+        val news: List<NewsArticle>,
+        val analysis: MatchAnalysis?,
+        val reports: List<AiReportOutput>,
+        val slips: List<BettingSlip>
+    )
 
     fun refreshAll() {
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
             _lastSyncError.value = null
-            val res = repository.syncAllData()
+            val res = repository.syncAllData(
+                onPartialFixtures = {
+                    _lastSyncUtc.value = System.currentTimeMillis()
+                    _providers.value = repository.getProviderHealth()
+                }
+            )
             res.onSuccess {
                 _lastSyncUtc.value = System.currentTimeMillis()
                 _lastSyncError.value = null
@@ -405,10 +454,17 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             val initialQuick = MarketScanner.analyzeFixture(fixture)
             _selectedAnalysis.value = initialQuick
 
-            // Check cached AI report in active language
+            // Check cached AI report in active language; if absent, auto-translate any cached report for this fixture
             val lang = settingsFlow.value.language
-            repository.getCachedAiReport(fixture.id, lang.code)?.let { cached ->
-                _aiReportState.value = AiReportUiState.Success(cached)
+            val exactCached = repository.getCachedAiReport(fixture.id, lang.code)
+            if (exactCached != null) {
+                _aiReportState.value = AiReportUiState.Success(exactCached)
+            } else {
+                val otherLangReport = repository.getAnyCachedAiReport(fixture.id)
+                if (otherLangReport != null) {
+                    _aiReportState.value = AiReportUiState.Success(otherLangReport)
+                    translateReportInto(fixture, otherLangReport, lang)
+                }
             }
 
             // Enrich with real live detail/stats/lineups/events (no auto-locking to Reports)
@@ -423,6 +479,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         _selectedAnalysis.value = null
         _aiReportState.value = AiReportUiState.Idle
         _fifteenMarketState.value = FifteenMarketUiState.Idle
+        _isTranslatingReport.value = false
     }
 
     fun trackMarket(fixture: FixtureSummary, market: EvaluatedMarket, onResult: (Boolean) -> Unit = {}) {
@@ -496,16 +553,38 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun translateDynamicContent(
         lang: AppLanguage,
         news: List<NewsArticle>,
-        analysis: MatchAnalysis?
+        analysis: MatchAnalysis?,
+        reports: List<AiReportOutput>,
+        slips: List<BettingSlip>
     ) {
-        if (lang == AppLanguage.ENGLISH) return
         val items = linkedMapOf<String, String>()
-        news.take(8).forEach { article ->
-            if (article.title.isNotBlank()) items["news_t_${article.id}"] = article.title
-            if (article.summary.isNotBlank()) items["news_s_${article.id}"] = article.summary
+        if (lang != AppLanguage.ENGLISH) {
+            news.take(8).forEach { article ->
+                if (article.title.isNotBlank()) items["news_t_${article.id}"] = article.title
+                if (article.summary.isNotBlank()) items["news_s_${article.id}"] = article.summary
+            }
+            analysis?.h2hSummary?.takeIf { it.isNotBlank() }?.let { h2h ->
+                items["h2h_${analysis.fixture.id}"] = h2h
+            }
+            analysis?.dataCoverageNotes?.forEachIndexed { idx, note ->
+                if (note.isNotBlank()) items["cov_${analysis.fixture.id}_$idx"] = note
+            }
+            analysis?.rejectedMarkets?.take(6)?.forEachIndexed { idx, (_, reason) ->
+                if (reason.isNotBlank()) items["rej_${analysis.fixture.id}_$idx"] = reason
+            }
+            slips.take(3).forEach { slip ->
+                slip.noBetReason?.takeIf { it.isNotBlank() }?.let { items["slip_nb_${slip.id}"] = it }
+                slip.correlationWarning?.takeIf { it.isNotBlank() }?.let { items["slip_cw_${slip.id}"] = it }
+                slip.selections.take(4).forEachIndexed { idx, sel ->
+                    if (sel.rationale.isNotBlank()) items["slip_rat_${slip.id}_$idx"] = sel.rationale
+                }
+            }
         }
-        analysis?.h2hSummary?.takeIf { it.isNotBlank() }?.let { h2h ->
-            items["h2h_${analysis.fixture.id}"] = h2h
+        // Saved AI reports may be in ANY language (en/fa/ckb), so translate any whose languageCode != active lang
+        reports.filter { it.languageCode != lang.code }.take(6).forEach { rep ->
+            val keyBase = "rep_${rep.generatedAtUtc}"
+            if (rep.recommendation.isNotBlank()) items["${keyBase}_rec"] = rep.recommendation
+            if (rep.summary.isNotBlank()) items["${keyBase}_sum"] = rep.summary
         }
         if (items.isEmpty()) return
 
@@ -522,7 +601,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             _translationCache.value = updated
         }
 
-        // Step 2: send only remaining uncached items to Gemini AI
+        // Step 2: send only remaining uncached items to Gemini AI (batched <= 24)
         val missingForAi = items.filterKeys { k ->
             val fullKey = prefix + k
             !_translationCache.value.containsKey(fullKey) && !inFlightTranslationKeys.contains(fullKey)
@@ -534,17 +613,204 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         inFlightTranslationKeys.addAll(claimedKeys)
         _isTranslating.value = true
         try {
-            val translated = aiService.translateTexts(missingForAi, lang)
-            if (translated.isNotEmpty()) {
-                repository.saveTranslations(lang.code, translated)
-                val updated = _translationCache.value.toMutableMap()
-                translated.forEach { (k, v) -> updated[prefix + k] = v }
-                _translationCache.value = updated
+            missingForAi.entries.chunked(24).forEach { chunk ->
+                val batch = chunk.associate { it.key to it.value }
+                val translated = aiService.translateTexts(batch, lang)
+                if (translated.isNotEmpty()) {
+                    repository.saveTranslations(lang.code, translated)
+                    val updated = _translationCache.value.toMutableMap()
+                    translated.forEach { (k, v) -> updated[prefix + k] = v }
+                    _translationCache.value = updated
+                }
             }
         } finally {
             inFlightTranslationKeys.removeAll(claimedKeys.toSet())
             _isTranslating.value = inFlightTranslationKeys.isNotEmpty()
         }
+    }
+
+    private fun translateReportInto(
+        fixture: FixtureSummary,
+        sourceReport: AiReportOutput,
+        targetLang: AppLanguage
+    ) {
+        if (sourceReport.languageCode == targetLang.code) return
+        viewModelScope.launch {
+            if (!ensureFirebaseInitialized(getApplication())) return@launch
+            _isTranslatingReport.value = true
+            try {
+                val translated = aiService.translateAiReport(sourceReport, targetLang)
+                repository.saveAiReport(fixture, translated)
+                if (_selectedAnalysis.value?.fixture?.id == fixture.id && settingsFlow.value.language == targetLang) {
+                    _aiReportState.value = AiReportUiState.Success(translated)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "AI report translation failed: ${e.message}", e)
+            } finally {
+                _isTranslatingReport.value = false
+            }
+        }
+    }
+
+    fun translateCurrentAiReport() {
+        val fixture = _selectedAnalysis.value?.fixture ?: return
+        val currentState = _aiReportState.value as? AiReportUiState.Success ?: return
+        val targetLang = settingsFlow.value.language
+        if (currentState.report.languageCode == targetLang.code) return
+        translateReportInto(fixture, currentState.report, targetLang)
+    }
+
+    fun translateCurrent15Markets() {
+        val currentState = _fifteenMarketState.value as? FifteenMarketUiState.Success ?: return
+        val targetLang = settingsFlow.value.language
+        if (currentState.output.languageCode == targetLang.code) return
+        viewModelScope.launch {
+            if (!ensureFirebaseInitialized(getApplication())) return@launch
+            _isTranslatingReport.value = true
+            try {
+                val translated = aiService.translate15MarketOutput(currentState.output, targetLang)
+                if (settingsFlow.value.language == targetLang) {
+                    _fifteenMarketState.value = FifteenMarketUiState.Success(translated)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "15-market translation failed: ${e.message}", e)
+            } finally {
+                _isTranslatingReport.value = false
+            }
+        }
+    }
+
+    fun analyzeCompareTeams(home: CompareTeamOption, away: CompareTeamOption) {
+        val fixtures = uiState.value.fixtures
+        val normH = home.name.trim().lowercase()
+        val normA = away.name.trim().lowercase()
+
+        val existing = fixtures.firstOrNull { f ->
+            (f.homeTeam.name.lowercase() == normH && f.awayTeam.name.lowercase() == normA) ||
+                (f.homeTeam.name.lowercase() == normA && f.awayTeam.name.lowercase() == normH)
+        }
+
+        val fixtureForAnalysis = if (existing != null && existing.homeTeam.name.lowercase() == normH) {
+            existing
+        } else {
+            FixtureSummary(
+                id = "cmp_${home.id}_${away.id}",
+                leagueId = existing?.leagueId ?: home.leagueSlug.ifBlank { "compare" },
+                leagueSlug = existing?.leagueSlug ?: home.leagueSlug.ifBlank { "compare" },
+                leagueName = existing?.leagueName ?: home.leagueName.ifBlank { away.leagueName.ifBlank { "Custom Comparison" } },
+                country = existing?.country ?: "Compare",
+                homeTeam = com.example.domain.model.TeamInfo(
+                    id = home.id,
+                    name = home.name,
+                    shortName = home.shortName.ifBlank { home.name.take(3).uppercase() },
+                    logoUrl = home.logoUrl,
+                    form = home.form,
+                    leagueRank = home.leagueRank,
+                    points = home.points,
+                    played = home.played,
+                    wins = home.wins,
+                    draws = home.draws,
+                    losses = home.losses,
+                    goalsFor = home.goalsFor,
+                    goalsAgainst = home.goalsAgainst
+                ),
+                awayTeam = com.example.domain.model.TeamInfo(
+                    id = away.id,
+                    name = away.name,
+                    shortName = away.shortName.ifBlank { away.name.take(3).uppercase() },
+                    logoUrl = away.logoUrl,
+                    form = away.form,
+                    leagueRank = away.leagueRank,
+                    points = away.points,
+                    played = away.played,
+                    wins = away.wins,
+                    draws = away.draws,
+                    losses = away.losses,
+                    goalsFor = away.goalsFor,
+                    goalsAgainst = away.goalsAgainst
+                ),
+                kickoffUtc = existing?.kickoffUtc ?: System.currentTimeMillis() + 3600_000L,
+                status = MatchStatus.SCHEDULED,
+                sourceProvider = if (home.isCustom || away.isCustom) "Custom + Model" else "GoalBin Stats",
+                lastUpdatedUtc = System.currentTimeMillis()
+            )
+        }
+
+        val analysis = MarketScanner.analyzeFixture(fixtureForAnalysis)
+        val sortedAll = analysis.markets.sortedWith(
+            compareByDescending<EvaluatedMarket> { it.estimatedProbability }.thenByDescending { it.valueScore }
+        )
+
+        val safeOptions = sortedAll
+            .filter { it.estimatedProbability >= 0.62 }
+            .take(4)
+
+        val safeKeys = safeOptions.map { "${it.marketKey}_${it.selectionKey}" }.toSet()
+        val normalOptions = sortedAll
+            .filter { "${it.marketKey}_${it.selectionKey}" !in safeKeys && it.estimatedProbability in 0.44..0.70 }
+            .sortedByDescending { it.valueScore }
+            .take(4)
+
+        val usedKeys = safeKeys + normalOptions.map { "${it.marketKey}_${it.selectionKey}" }.toSet()
+        val slightlyRiskyOptions = sortedAll
+            .filter { "${it.marketKey}_${it.selectionKey}" !in usedKeys && it.estimatedProbability in 0.24..0.52 && it.fairOdds >= 1.85 }
+            .sortedByDescending { it.valueScore }
+            .take(4)
+
+        _compareResult.value = CompareTeamsResult(
+            analysis = analysis,
+            safeOptions = safeOptions,
+            normalOptions = normalOptions,
+            slightlyRiskyOptions = slightlyRiskyOptions,
+            isExistingFixture = existing != null,
+            isCustomMatchup = home.isCustom || away.isCustom
+        )
+    }
+
+    fun generateCompareAiVerdict() {
+        val current = _compareResult.value ?: return
+        if (current.isGeneratingVerdict) return
+        val lang = settingsFlow.value.language
+        _compareResult.value = current.copy(isGeneratingVerdict = true, verdictError = null)
+        viewModelScope.launch {
+            if (!ensureFirebaseInitialized(getApplication())) {
+                _compareResult.value = _compareResult.value?.copy(
+                    isGeneratingVerdict = false,
+                    verdictError = firebaseMissingMessage(lang)
+                )
+                return@launch
+            }
+            try {
+                val verdict = aiService.generateMatchupVerdict(
+                    analysis = current.analysis,
+                    safeOptions = current.safeOptions,
+                    normalOptions = current.normalOptions,
+                    riskyOptions = current.slightlyRiskyOptions,
+                    language = lang
+                )
+                _compareResult.value = _compareResult.value?.copy(
+                    aiVerdict = verdict.ifBlank { null },
+                    isGeneratingVerdict = false,
+                    verdictError = if (verdict.isBlank()) "Empty AI response." else null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(tag, "Compare AI verdict failed", e)
+                _compareResult.value = _compareResult.value?.copy(
+                    isGeneratingVerdict = false,
+                    verdictError = e.localizedMessage ?: "AI verdict unavailable right now."
+                )
+            }
+        }
+    }
+
+    fun clearCompareResult() {
+        _compareResult.value = null
     }
 
     private fun firebaseMissingMessage(lang: AppLanguage): String = when (lang) {
@@ -766,12 +1032,22 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             val current = _selectedAnalysis.value
             if (current != null) {
                 val cached = repository.getCachedAiReport(current.fixture.id, language.code)
-                _aiReportState.value = if (cached != null) {
-                    AiReportUiState.Success(cached)
+                if (cached != null) {
+                    _aiReportState.value = AiReportUiState.Success(cached)
                 } else {
-                    AiReportUiState.Idle
+                    val prevReport = (_aiReportState.value as? AiReportUiState.Success)?.report
+                        ?: repository.getAnyCachedAiReport(current.fixture.id)
+                    if (prevReport != null) {
+                        _aiReportState.value = AiReportUiState.Success(prevReport)
+                        translateReportInto(current.fixture, prevReport, language)
+                    } else {
+                        _aiReportState.value = AiReportUiState.Idle
+                    }
                 }
-                _fifteenMarketState.value = FifteenMarketUiState.Idle
+                val current15 = (_fifteenMarketState.value as? FifteenMarketUiState.Success)?.output
+                if (current15 != null && current15.languageCode != language.code) {
+                    translateCurrent15Markets()
+                }
             }
             if (activeCloudUid != null) {
                 cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(language = language))

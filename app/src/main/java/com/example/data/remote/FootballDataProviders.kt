@@ -48,8 +48,15 @@ data class FixtureDetailPayload(
  */
 class FootballApiManager(
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .dispatcher(
+            okhttp3.Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(9, TimeUnit.SECONDS)
         .build()
 ) {
     private val tag = "FootballApiManager"
@@ -218,10 +225,13 @@ class FootballApiManager(
      * TheSportsDB, and OpenFootball JSON), plus optional keyed providers when configured.
      * Deduplicates overlapping matches while enriching missing GF/GA, rank, venue, and odds fields.
      */
-    suspend fun fetchFixturesForLeagues(slugs: List<String> = supportedLeagues.map { it.slug }): List<FixtureSummary> =
+    suspend fun fetchFixturesForLeagues(
+        slugs: List<String> = supportedLeagues.map { it.slug },
+        onPartialBatch: suspend (List<FixtureSummary>) -> Unit = {}
+    ): List<FixtureSummary> =
         withContext(Dispatchers.IO) {
-            val allFixtures = mutableListOf<FixtureSummary>()
-            val standingsIndex = mutableMapOf<String, StandingsEntry>()
+            val allFixtures = java.util.Collections.synchronizedList(mutableListOf<FixtureSummary>())
+            val standingsIndex = java.util.concurrent.ConcurrentHashMap<String, StandingsEntry>()
 
             val now = System.currentTimeMillis()
             val dateFmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -233,169 +243,234 @@ class FootballApiManager(
             val windowEnd = cal.timeInMillis
 
             val leagueBySlug = supportedLeagues.associateBy { it.slug }
+            val prioritySlugs = setOf(
+                "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
+                "uefa.champions", "uefa.europa", "ned.1"
+            )
             val espnStandingsSlugs = setOf("eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "ned.1", "por.1", "tur.1")
 
-            // 1. ESPN Public Soccer Scoreboard + Standings (primary free global feed, chunked for fast sync)
-            val espnResults = coroutineScope {
-                slugs.filter { it != "ger.3" }.chunked(6).flatMap { batch ->
-                    batch.map { slug ->
-                        async {
-                            val league = leagueBySlug[slug] ?: return@async emptyList<FixtureSummary>() to emptyMap<String, StandingsEntry>()
-                            val fixtures = try {
-                                val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$dateStr-$endDateStr&limit=50"
-                                val body = executeWithRetry(url, provider = "espn")
-                                if (body != null) {
-                                    espnHealthy = true
-                                    espnLastSuccess = System.currentTimeMillis()
-                                    espnLastError = null
-                                    parseEspnScoreboard(body, league)
-                                } else emptyList()
-                            } catch (e: Exception) {
-                                espnLastError = e.localizedMessage
-                                Log.w(tag, "ESPN scoreboard failed for $slug: ${e.message}")
-                                emptyList()
-                            }
-                            val standings = if (slug in espnStandingsSlugs) {
+            suspend fun fetchEspnLeague(slug: String): Pair<List<FixtureSummary>, Map<String, StandingsEntry>> {
+                val league = leagueBySlug[slug] ?: return emptyList<FixtureSummary>() to emptyMap()
+                return coroutineScope {
+                    val fixturesDef = async {
+                        try {
+                            val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$dateStr-$endDateStr&limit=50"
+                            val body = executeWithRetry(url, provider = "espn", maxAttempts = 1)
+                            if (body != null) {
+                                espnHealthy = true
+                                espnLastSuccess = System.currentTimeMillis()
+                                espnLastError = null
+                                parseEspnScoreboard(body, league)
+                            } else emptyList()
+                        } catch (e: Exception) {
+                            espnLastError = e.localizedMessage
+                            Log.w(tag, "ESPN scoreboard failed for $slug: ${e.message}")
+                            emptyList()
+                        }
+                    }
+                    val standingsDef = async {
+                        if (slug in espnStandingsSlugs) {
+                            val cached = leagueStandingsCache[slug]
+                            if (cached != null && (System.currentTimeMillis() - cached.first) < standingsTtlMs && cached.second.isNotEmpty()) {
+                                cached.second.associateBy { it.normalizedName }
+                            } else {
                                 try {
                                     val stUrl = "https://site.api.espn.com/apis/v2/sports/soccer/$slug/standings"
                                     val stBody = executeWithRetry(stUrl, provider = "espn", maxAttempts = 1)
-                                    if (stBody != null) FreeFootballParsers.parseEspnStandings(stBody) else emptyMap()
+                                    if (stBody != null) {
+                                        val parsed = FreeFootballParsers.parseEspnStandings(stBody)
+                                        if (parsed.isNotEmpty()) {
+                                            val sorted = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
+                                            leagueStandingsCache[slug] = System.currentTimeMillis() to sorted
+                                        }
+                                        parsed
+                                    } else emptyMap()
                                 } catch (e: Exception) {
                                     Log.w(tag, "ESPN standings failed for $slug: ${e.message}")
                                     emptyMap()
                                 }
-                            } else emptyMap()
-                            fixtures to standings
+                            }
+                        } else emptyMap()
+                    }
+                    fixturesDef.await() to standingsDef.await()
+                }
+            }
+
+            // Phase A (Fast Tier): Fetch top 8 priority leagues in parallel and emit immediately for instant UI display
+            val espnSlugs = slugs.filter { it != "ger.3" }
+            val (fastSlugs, restSlugs) = espnSlugs.partition { it in prioritySlugs }
+            if (fastSlugs.isNotEmpty()) {
+                val fastResults = coroutineScope {
+                    fastSlugs.map { slug -> async { fetchEspnLeague(slug) } }.awaitAll()
+                }
+                for ((fixtures, standings) in fastResults) {
+                    allFixtures.addAll(fixtures)
+                    standingsIndex.putAll(standings)
+                }
+                if (allFixtures.isNotEmpty()) {
+                    val partialMerged = mergeAndDeduplicate(allFixtures.toList())
+                        .map { enrichWithStandings(it, standingsIndex) }
+                    onPartialBatch(partialMerged)
+                }
+            }
+
+            // Phase B (Full Tier): Remaining ESPN leagues, OpenLigaDB, OpenFootball, TheSportsDB, and optional keyed APIs ALL concurrently
+            coroutineScope {
+                val restEspnJob = async {
+                    restSlugs.map { slug ->
+                        async {
+                            val (fixtures, standings) = fetchEspnLeague(slug)
+                            allFixtures.addAll(fixtures)
+                            standingsIndex.putAll(standings)
                         }
                     }.awaitAll()
                 }
-            }
-            for ((fixtures, standings) in espnResults) {
-                allFixtures.addAll(fixtures)
-                standingsIndex.putAll(standings)
-            }
 
-            // 2. OpenLigaDB (100% free zero-key — Bundesliga, 2. Bundesliga, 3. Liga, DFB-Pokal + live tables)
-            val seasonYear = FreeFootballParsers.currentEuropeanSeasonStartYear()
-            val openLigaTargets = listOf(
-                Triple("bl1", "Bundesliga", "Germany"),
-                Triple("bl2", "2. Bundesliga", "Germany"),
-                Triple("bl3", "3. Liga", "Germany"),
-                Triple("dfb", "DFB-Pokal", "Germany")
-            )
-            for ((shortcut, name, country) in openLigaTargets) {
-                try {
-                    val mBody = executeWithRetry(
-                        "https://api.openligadb.de/getmatchdata/$shortcut/$seasonYear",
-                        provider = "openligadb",
-                        maxAttempts = 1
+                val openLigaJob = async {
+                    val seasonYear = FreeFootballParsers.currentEuropeanSeasonStartYear()
+                    val openLigaTargets = listOf(
+                        Triple("bl1", "Bundesliga", "Germany"),
+                        Triple("bl2", "2. Bundesliga", "Germany"),
+                        Triple("bl3", "3. Liga", "Germany"),
+                        Triple("dfb", "DFB-Pokal", "Germany")
                     )
-                    if (mBody != null) {
-                        val slugMapped = when (shortcut) {
-                            "bl1" -> "ger.1"
-                            "bl2" -> "ger.2"
-                            "bl3" -> "ger.3"
-                            else -> "ger.dfb"
+                    openLigaTargets.map { (shortcut, name, country) ->
+                        async {
+                            try {
+                                val mBody = executeWithRetry(
+                                    "https://api.openligadb.de/getmatchdata/$shortcut/$seasonYear",
+                                    provider = "openligadb",
+                                    maxAttempts = 1
+                                )
+                                if (mBody != null) {
+                                    val slugMapped = when (shortcut) {
+                                        "bl1" -> "ger.1"
+                                        "bl2" -> "ger.2"
+                                        "bl3" -> "ger.3"
+                                        else -> "ger.dfb"
+                                    }
+                                    val parsed = FreeFootballParsers.parseOpenLigaMatches(
+                                        mBody,
+                                        leagueSlug = slugMapped,
+                                        leagueName = name,
+                                        country = country,
+                                        windowStartUtc = windowStart,
+                                        windowEndUtc = windowEnd
+                                    )
+                                    allFixtures.addAll(parsed)
+                                    openLigaHealthy = true
+                                    openLigaLastSuccess = System.currentTimeMillis()
+                                    openLigaLastError = null
+                                }
+                                if (shortcut == "bl1" || shortcut == "bl2" || shortcut == "bl3") {
+                                    val slugMapped = when (shortcut) {
+                                        "bl1" -> "ger.1"
+                                        "bl2" -> "ger.2"
+                                        else -> "ger.3"
+                                    }
+                                    val cached = leagueStandingsCache[slugMapped]
+                                    if (cached == null || (System.currentTimeMillis() - cached.first) >= standingsTtlMs) {
+                                        val tBody = executeWithRetry(
+                                            "https://api.openligadb.de/getbltable/$shortcut/$seasonYear",
+                                            provider = "openligadb",
+                                            maxAttempts = 1
+                                        )
+                                        if (tBody != null) {
+                                            val parsed = FreeFootballParsers.parseOpenLigaTable(tBody)
+                                            standingsIndex.putAll(parsed)
+                                            if (parsed.isNotEmpty()) {
+                                                val sorted = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
+                                                leagueStandingsCache[slugMapped] = System.currentTimeMillis() to sorted
+                                            }
+                                        }
+                                    } else {
+                                        cached.second.forEach { standingsIndex.putIfAbsent(it.normalizedName, it) }
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                openLigaHealthy = false
+                                openLigaLastError = e.localizedMessage
+                                Log.w(tag, "OpenLigaDB failed for $shortcut: ${e.message}")
+                            }
                         }
-                        val parsed = FreeFootballParsers.parseOpenLigaMatches(
-                            mBody,
-                            leagueSlug = slugMapped,
-                            leagueName = name,
-                            country = country,
-                            windowStartUtc = windowStart,
-                            windowEndUtc = windowEnd
-                        )
-                        allFixtures.addAll(parsed)
-                        openLigaHealthy = true
-                        openLigaLastSuccess = System.currentTimeMillis()
-                        openLigaLastError = null
+                    }.awaitAll()
+                }
+
+                val openFootballJob = async {
+                    val ofSeason = FreeFootballParsers.currentOpenFootballSeasonFolder()
+                    openFootballSlugMap.entries.map { (espnSlug, fileName) ->
+                        async {
+                            try {
+                                val cached = openFootballCache[espnSlug]
+                                val raw = cached ?: executeWithRetry(
+                                    "https://raw.githubusercontent.com/openfootball/football.json/master/$ofSeason/$fileName",
+                                    provider = "openfootball",
+                                    maxAttempts = 1
+                                )
+                                if (raw != null) {
+                                    openFootballCache[espnSlug] = raw
+                                    val stats = FreeFootballParsers.parseOpenFootballSeasonStats(raw)
+                                    stats.forEach { (norm, entry) ->
+                                        standingsIndex.putIfAbsent(norm, entry)
+                                    }
+                                    openFootballHealthy = true
+                                    openFootballLastSuccess = System.currentTimeMillis()
+                                    openFootballLastError = null
+                                }
+                            } catch (e: Exception) {
+                                openFootballHealthy = false
+                                openFootballLastError = e.localizedMessage
+                                Log.w(tag, "OpenFootball JSON failed for $espnSlug: ${e.message}")
+                            }
+                        }
+                    }.awaitAll()
+                }
+
+                val sportsDbJob = async {
+                    try {
+                        val tsdb = fetchTheSportsDbUpcoming()
+                        if (tsdb.isNotEmpty()) {
+                            allFixtures.addAll(tsdb)
+                            sportsDbHealthy = true
+                            sportsDbLastSuccess = System.currentTimeMillis()
+                            sportsDbLastError = null
+                        }
+                    } catch (e: Exception) {
+                        sportsDbHealthy = false
+                        sportsDbLastError = e.localizedMessage
                     }
-                    if (shortcut == "bl1" || shortcut == "bl2" || shortcut == "bl3") {
-                        val tBody = executeWithRetry(
-                            "https://api.openligadb.de/getbltable/$shortcut/$seasonYear",
-                            provider = "openligadb",
-                            maxAttempts = 1
-                        )
-                        if (tBody != null) {
-                            standingsIndex.putAll(FreeFootballParsers.parseOpenLigaTable(tBody))
+                }
+
+                val footballDataJob = async {
+                    if (isFootballDataConfigured()) {
+                        try {
+                            allFixtures.addAll(fetchFootballDataMatches())
+                        } catch (e: Exception) {
+                            footballDataHealthy = false
+                            footballDataLastError = e.localizedMessage
                         }
                     }
-                } catch (e: Exception) {
-                    openLigaHealthy = false
-                    openLigaLastError = e.localizedMessage
-                    Log.w(tag, "OpenLigaDB failed for $shortcut: ${e.message}")
                 }
-            }
 
-            // 3. OpenFootball Public Domain JSON (season GF/GA fallback & H2H history cache)
-            val ofSeason = FreeFootballParsers.currentOpenFootballSeasonFolder()
-            for ((espnSlug, fileName) in openFootballSlugMap) {
-                try {
-                    val cached = openFootballCache[espnSlug]
-                    val raw = cached ?: executeWithRetry(
-                        "https://raw.githubusercontent.com/openfootball/football.json/master/$ofSeason/$fileName",
-                        provider = "openfootball",
-                        maxAttempts = 1
-                    )
-                    if (raw != null) {
-                        openFootballCache[espnSlug] = raw
-                        val stats = FreeFootballParsers.parseOpenFootballSeasonStats(raw)
-                        stats.forEach { (norm, entry) ->
-                            // Only fill if ESPN/OpenLigaDB standings don't already have this team
-                            standingsIndex.putIfAbsent(norm, entry)
+                val apiFootballJob = async {
+                    if (isApiFootballConfigured()) {
+                        try {
+                            allFixtures.addAll(fetchApiFootballFixtures())
+                        } catch (e: Exception) {
+                            apiFootballHealthy = false
+                            apiFootballLastError = e.localizedMessage
+                            Log.w(tag, "API-Football fetch failed: ${e.message}")
                         }
-                        openFootballHealthy = true
-                        openFootballLastSuccess = System.currentTimeMillis()
-                        openFootballLastError = null
                     }
-                } catch (e: Exception) {
-                    openFootballHealthy = false
-                    openFootballLastError = e.localizedMessage
-                    Log.w(tag, "OpenFootball JSON failed for $espnSlug: ${e.message}")
                 }
-            }
 
-            // 4. TheSportsDB Free Public API v1 (active supplementary upcoming fixtures & venues)
-            try {
-                val tsdb = fetchTheSportsDbUpcoming()
-                if (tsdb.isNotEmpty()) {
-                    allFixtures.addAll(tsdb)
-                    sportsDbHealthy = true
-                    sportsDbLastSuccess = System.currentTimeMillis()
-                    sportsDbLastError = null
-                }
-            } catch (e: Exception) {
-                sportsDbHealthy = false
-                sportsDbLastError = e.localizedMessage
-            }
-
-            // 5. Optional keyed Football-Data.org v4 (active immediately when key is configured)
-            if (isFootballDataConfigured()) {
-                try {
-                    val fdFixtures = fetchFootballDataMatches()
-                    allFixtures.addAll(fdFixtures)
-                } catch (e: Exception) {
-                    footballDataHealthy = false
-                    footballDataLastError = e.localizedMessage
-                }
-            }
-
-            // 6. Optional keyed API-Football / API-Sports v3 (active immediately when key is configured)
-            if (isApiFootballConfigured()) {
-                try {
-                    val afFixtures = fetchApiFootballFixtures()
-                    allFixtures.addAll(afFixtures)
-                } catch (e: Exception) {
-                    apiFootballHealthy = false
-                    apiFootballLastError = e.localizedMessage
-                    Log.w(tag, "API-Football fetch failed: ${e.message}")
-                }
+                awaitAll(restEspnJob, openLigaJob, openFootballJob, sportsDbJob, footballDataJob, apiFootballJob)
             }
 
             if (allFixtures.isEmpty()) espnHealthy = false
 
             // Merge & deduplicate fixtures across ALL providers, then enrich with real standings GF/GA/rank
-            val merged = mergeAndDeduplicate(allFixtures)
+            val merged = mergeAndDeduplicate(allFixtures.toList())
             merged.map { enrichWithStandings(it, standingsIndex) }
         }
 
@@ -610,36 +685,42 @@ class FootballApiManager(
 
     suspend fun fetchLatestNews(leagueSlugs: List<String> = listOf("eng.1", "esp.1", "uefa.champions", "ita.1")): List<NewsArticle> =
         withContext(Dispatchers.IO) {
-            val articles = mutableListOf<NewsArticle>()
-            for (slug in leagueSlugs.take(3)) {
-                try {
-                    val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/news?limit=6"
-                    val body = executeWithRetry(url, provider = "espn") ?: continue
-                    val root = JSONObject(body)
-                    val arr = root.optJSONArray("articles") ?: continue
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val title = obj.optString("headline").takeIf { it.isNotBlank() } ?: continue
-                        val desc = obj.optString("description").ifBlank { obj.optString("story") }
-                        val links = obj.optJSONObject("links")?.optJSONObject("web")?.optString("href").orEmpty()
-                        val published = parseIsoUtc(obj.optString("published"))
-                        val id = "espn_news_${obj.optString("id", title.hashCode().toString())}"
-                        articles.add(
-                            NewsArticle(
-                                id = id,
-                                title = title,
-                                summary = desc,
-                                sourceName = "ESPN Football",
-                                sourceUrl = links,
-                                publishedAtUtc = published,
-                                isVerifiedSource = true,
-                                category = slug.uppercase()
-                            )
-                        )
+            val articles = coroutineScope {
+                leagueSlugs.take(3).map { slug ->
+                    async {
+                        try {
+                            val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/news?limit=6"
+                            val body = executeWithRetry(url, provider = "espn", maxAttempts = 1) ?: return@async emptyList()
+                            val root = JSONObject(body)
+                            val arr = root.optJSONArray("articles") ?: return@async emptyList()
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.optJSONObject(i) ?: continue
+                                    val title = obj.optString("headline").takeIf { it.isNotBlank() } ?: continue
+                                    val desc = obj.optString("description").ifBlank { obj.optString("story") }
+                                    val links = obj.optJSONObject("links")?.optJSONObject("web")?.optString("href").orEmpty()
+                                    val published = parseIsoUtc(obj.optString("published"))
+                                    val id = "espn_news_${obj.optString("id", title.hashCode().toString())}"
+                                    add(
+                                        NewsArticle(
+                                            id = id,
+                                            title = title,
+                                            summary = desc,
+                                            sourceName = "ESPN Football",
+                                            sourceUrl = links,
+                                            publishedAtUtc = published,
+                                            isVerifiedSource = true,
+                                            category = slug.uppercase()
+                                        )
+                                    )
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.w(tag, "News fetch failed for $slug: ${e.message}")
+                            emptyList()
+                        }
                     }
-                } catch (e: Exception) {
-                    Log.w(tag, "News fetch failed for $slug: ${e.message}")
-                }
+                }.awaitAll().flatten()
             }
             articles.distinctBy { it.id }.sortedByDescending { it.publishedAtUtc }.take(20)
         }
@@ -765,62 +846,68 @@ class FootballApiManager(
         return FixtureDetailPayload(homeStats, awayStats, events, lineup, null)
     }
 
-    private suspend fun fetchTheSportsDbUpcoming(): List<FixtureSummary> {
-        val list = mutableListOf<FixtureSummary>()
+    private suspend fun fetchTheSportsDbUpcoming(): List<FixtureSummary> = coroutineScope {
         // EPL, La Liga, Serie A, Bundesliga, Ligue 1, Eredivisie, Primeira Liga, Süper Lig
         val leagueIds = listOf("4328", "4335", "4332", "4331", "4334", "4337", "4344", "4339")
-        for (lid in leagueIds) {
-            val body = executeWithRetry(
-                "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=$lid",
-                provider = "thesportsdb",
-                maxAttempts = 1
-            ) ?: executeWithRetry(
-                "https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=$lid",
-                provider = "thesportsdb",
-                maxAttempts = 1
-            ) ?: continue
-            val events = JSONObject(body).optJSONArray("events") ?: continue
-            for (i in 0 until events.length()) {
-                val e = events.optJSONObject(i) ?: continue
-                val homeName = e.optString("strHomeTeam").takeIf { it.isNotBlank() } ?: continue
-                val awayName = e.optString("strAwayTeam").takeIf { it.isNotBlank() } ?: continue
-                val timePart = e.optString("strTime").takeIf { it.isNotBlank() } ?: "15:00:00"
-                val dateUtc = parseIsoUtc("${e.optString("dateEvent")}T${timePart}Z")
-                val hScore = e.optString("intHomeScore").toIntOrNull()
-                val aScore = e.optString("intAwayScore").toIntOrNull()
-                val homeBadge = e.optString("strHomeTeamBadge").takeIf { it.startsWith("https://") }
-                val awayBadge = e.optString("strAwayTeamBadge").takeIf { it.startsWith("https://") }
-                list.add(
-                    FixtureSummary(
-                        id = "tsdb_${e.optString("idEvent")}",
-                        leagueId = lid,
-                        leagueSlug = "tsdb_$lid",
-                        leagueName = e.optString("strLeague", "Football"),
-                        country = e.optString("strCountry", "Europe"),
-                        homeTeam = TeamInfo(
-                            id = "tsdb_t_${e.optString("idHomeTeam")}",
-                            name = homeName,
-                            shortName = homeName.take(3).uppercase(),
-                            logoUrl = homeBadge
-                        ),
-                        awayTeam = TeamInfo(
-                            id = "tsdb_t_${e.optString("idAwayTeam")}",
-                            name = awayName,
-                            shortName = awayName.take(3).uppercase(),
-                            logoUrl = awayBadge
-                        ),
-                        kickoffUtc = dateUtc,
-                        status = if (hScore != null && aScore != null) MatchStatus.FINISHED else MatchStatus.SCHEDULED,
-                        homeScore = hScore,
-                        awayScore = aScore,
-                        venue = e.optString("strVenue").takeIf { it.isNotBlank() },
-                        sourceProvider = "TheSportsDB",
-                        lastUpdatedUtc = System.currentTimeMillis()
+        leagueIds.map { lid ->
+            async {
+                val body = runCatching {
+                    executeWithRetry(
+                        "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=$lid",
+                        provider = "thesportsdb",
+                        maxAttempts = 1
                     )
-                )
+                }.getOrNull() ?: runCatching {
+                    executeWithRetry(
+                        "https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=$lid",
+                        provider = "thesportsdb",
+                        maxAttempts = 1
+                    )
+                }.getOrNull() ?: return@async emptyList()
+                val events = JSONObject(body).optJSONArray("events") ?: return@async emptyList()
+                buildList {
+                    for (i in 0 until events.length()) {
+                        val e = events.optJSONObject(i) ?: continue
+                        val homeName = e.optString("strHomeTeam").takeIf { it.isNotBlank() } ?: continue
+                        val awayName = e.optString("strAwayTeam").takeIf { it.isNotBlank() } ?: continue
+                        val timePart = e.optString("strTime").takeIf { it.isNotBlank() } ?: "15:00:00"
+                        val dateUtc = parseIsoUtc("${e.optString("dateEvent")}T${timePart}Z")
+                        val hScore = e.optString("intHomeScore").toIntOrNull()
+                        val aScore = e.optString("intAwayScore").toIntOrNull()
+                        val homeBadge = e.optString("strHomeTeamBadge").takeIf { it.startsWith("https://") }
+                        val awayBadge = e.optString("strAwayTeamBadge").takeIf { it.startsWith("https://") }
+                        add(
+                            FixtureSummary(
+                                id = "tsdb_${e.optString("idEvent")}",
+                                leagueId = lid,
+                                leagueSlug = "tsdb_$lid",
+                                leagueName = e.optString("strLeague", "Football"),
+                                country = e.optString("strCountry", "Europe"),
+                                homeTeam = TeamInfo(
+                                    id = "tsdb_t_${e.optString("idHomeTeam")}",
+                                    name = homeName,
+                                    shortName = homeName.take(3).uppercase(),
+                                    logoUrl = homeBadge
+                                ),
+                                awayTeam = TeamInfo(
+                                    id = "tsdb_t_${e.optString("idAwayTeam")}",
+                                    name = awayName,
+                                    shortName = awayName.take(3).uppercase(),
+                                    logoUrl = awayBadge
+                                ),
+                                kickoffUtc = dateUtc,
+                                status = if (hScore != null && aScore != null) MatchStatus.FINISHED else MatchStatus.SCHEDULED,
+                                homeScore = hScore,
+                                awayScore = aScore,
+                                venue = e.optString("strVenue").takeIf { it.isNotBlank() },
+                                sourceProvider = "TheSportsDB",
+                                lastUpdatedUtc = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
             }
-        }
-        return list
+        }.awaitAll().flatten()
     }
 
     private suspend fun executeWithRetry(url: String, provider: String, maxAttempts: Int = 2): String? {

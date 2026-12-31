@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,7 +65,8 @@ fun MatchesScreen(
     onOpenFixture: (FixtureSummary) -> Unit,
     onToggleFavorite: (FixtureSummary) -> Unit,
     onSetShowStandings: (Boolean) -> Unit = {},
-    onSelectStandingsLeague: (String, Boolean) -> Unit = { _, _ -> }
+    onSelectStandingsLeague: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenCompareTeams: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -98,12 +100,21 @@ fun MatchesScreen(
                     )
                 }
             }
-            if (!showingStandings) {
-                IconButton(onClick = onRefresh, modifier = Modifier.testTag("matches_refresh_btn")) {
-                    if (state.isSyncing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.positive)
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = s.refresh, tint = ext.positive)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenCompareTeams, modifier = Modifier.testTag("matches_compare_btn")) {
+                    Icon(
+                        Icons.Default.CompareArrows,
+                        contentDescription = s.extras.compareTeamsTitle,
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (!showingStandings) {
+                    IconButton(onClick = onRefresh, modifier = Modifier.testTag("matches_refresh_btn")) {
+                        if (state.isSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.positive)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = s.refresh, tint = ext.positive)
+                        }
                     }
                 }
             }

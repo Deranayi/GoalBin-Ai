@@ -113,6 +113,9 @@ interface GoalBinDao {
     @Query("SELECT * FROM match_reports WHERE fixtureId = :fixtureId AND languageCode = :lang LIMIT 1")
     suspend fun getReportForFixture(fixtureId: String, lang: String): MatchReportEntity?
 
+    @Query("SELECT * FROM match_reports WHERE fixtureId = :fixtureId ORDER BY generatedAtUtc DESC LIMIT 1")
+    suspend fun getAnyReportForFixture(fixtureId: String): MatchReportEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReport(report: MatchReportEntity)
 

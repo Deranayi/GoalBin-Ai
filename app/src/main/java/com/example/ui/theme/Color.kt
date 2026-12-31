@@ -28,10 +28,10 @@ val CrimsonContainer = Color(0xFF33141A)
 val IndigoModel = Color(0xFFA78BFA)
 val IndigoContainer = Color(0xFF211C38)
 
-// Dark Mode Text Palette
-val TextPrimaryDark = Color(0xFFF3F8F6)
-val TextSecondaryDark = Color(0xFF93ABA1)
-val TextMutedDark = Color(0xFF61776E)
+// Dark Mode Text Palette (soft white hierarchy for crisp small-text readability)
+val TextPrimaryDark = Color(0xFFF6FAF8)
+val TextSecondaryDark = Color(0xFFD0DDD7)
+val TextMutedDark = Color(0xFFA6B8B0)
 
 // Light Mode Palette (Clean Daylight Stadium Theme)
 val LightBackground = Color(0xFFF2F6F4)

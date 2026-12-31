@@ -232,6 +232,7 @@ fun SlipsScreen(
                         slip = slip,
                         language = lang,
                         oddsFormat = oddsFormat,
+                        translatedTexts = state.translatedTexts,
                         collapsible = isArchive,
                         expanded = isExpanded,
                         onToggleExpand = {
@@ -309,6 +310,7 @@ private fun FullSlipCard(
     slip: BettingSlip,
     language: AppLanguage,
     oddsFormat: OddsFormat,
+    translatedTexts: Map<String, String>,
     collapsible: Boolean,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -431,7 +433,7 @@ private fun FullSlipCard(
                     StatusPill(s.noBetTitle, ext.warningContainer, ext.warning)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        DynamicTextLocalizer.noBetReason(slip.noBetReason, s),
+                        translatedTexts["slip_nb_${slip.id}"] ?: DynamicTextLocalizer.noBetReason(slip.noBetReason, s),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -488,9 +490,10 @@ private fun FullSlipCard(
                                     )
                                 }
                                 Text(
-                                    DynamicTextLocalizer.slipRationale(slip.tier, sel.estimatedProbability, sel.dataConfidence, sel.oddsUsed, s),
+                                    translatedTexts["slip_rat_${slip.id}_$idx"]
+                                        ?: DynamicTextLocalizer.slipRationale(slip.tier, sel.estimatedProbability, sel.dataConfidence, sel.oddsUsed, s),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                                 )
                                 DualConfidenceMeters(sel.predictionConfidence, sel.dataConfidence, language)
                             }
@@ -507,7 +510,7 @@ private fun FullSlipCard(
                             color = ext.warningContainer
                         ) {
                             Text(
-                                "⚠ ${DynamicTextLocalizer.correlationWarning(warn, s)}",
+                                "⚠ ${translatedTexts["slip_cw_${slip.id}"] ?: DynamicTextLocalizer.correlationWarning(warn, s)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ext.warning,
                                 modifier = Modifier

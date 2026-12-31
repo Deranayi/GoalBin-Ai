@@ -30,6 +30,8 @@ import com.example.domain.model.SelectionSettlement
 import com.example.domain.model.SlipSelection
 import com.example.domain.model.SlipTier
 import com.example.domain.model.TeamInfo
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -154,13 +156,27 @@ class GoalBinRepository(
     suspend fun getLeagueStandings(leagueSlug: String, forceRefresh: Boolean = false) =
         apiManager.fetchLeagueStandings(leagueSlug, forceRefresh)
 
-    suspend fun syncAllData(): Result<Int> = runCatching {
+    suspend fun syncAllData(
+        onPartialFixtures: suspend (Int) -> Unit = {}
+    ): Result<Int> = runCatching {
         val leagues = apiManager.supportedLeagues.map {
             LeagueEntity(it.id, it.slug, it.name, it.country, it.logoUrl, it.provider, System.currentTimeMillis())
         }
         dao.upsertLeagues(leagues)
 
-        val fixtures = apiManager.fetchFixturesForLeagues()
+        val (fixtures, news) = coroutineScope {
+            val newsDef = async { apiManager.fetchLatestNews() }
+            val fixturesList = apiManager.fetchFixturesForLeagues(
+                onPartialBatch = { batch ->
+                    if (batch.isNotEmpty()) {
+                        dao.upsertFixtures(batch.map { it.toEntity() })
+                        onPartialFixtures(batch.size)
+                    }
+                }
+            )
+            fixturesList to newsDef.await()
+        }
+
         if (fixtures.isNotEmpty()) {
             dao.upsertFixtures(fixtures.map { it.toEntity() })
             // Persist real timestamped odds snapshots ONLY when real bookmaker odds exist
@@ -186,7 +202,6 @@ class GoalBinRepository(
             settleTrackedSlips(fixtures)
         }
 
-        val news = apiManager.fetchLatestNews()
         if (news.isNotEmpty()) {
             dao.upsertNews(
                 news.map {
@@ -521,6 +536,9 @@ class GoalBinRepository(
 
     suspend fun getCachedAiReport(fixtureId: String, languageCode: String): AiReportOutput? =
         dao.getReportForFixture(fixtureId, languageCode)?.toAiReportOutput()
+
+    suspend fun getAnyCachedAiReport(fixtureId: String): AiReportOutput? =
+        dao.getAnyReportForFixture(fixtureId)?.toAiReportOutput()
 
     suspend fun toggleFavorite(fixtureId: String, currentlyFavorite: Boolean) {
         if (currentlyFavorite) dao.removeFavorite(fixtureId)

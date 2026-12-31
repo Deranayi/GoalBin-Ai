@@ -270,7 +270,7 @@ fun LivePulseBadge(clockText: String) {
         Text(
             text = clockText,
             style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-            color = ext.positive,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
     }
@@ -344,7 +344,7 @@ private fun ConfidenceMeterItem(
             Text(
                 text = "${LocalizedFormatter.formatInt(score, language)}/${LocalizedFormatter.formatInt(100, language)}",
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                color = color
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
         LinearProgressIndicator(
@@ -467,7 +467,7 @@ private fun ProbLegendDot(label: String, pct: String, color: Color) {
         Text(
             "$label $pct",
             style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
-            color = color
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
         )
     }
 }
@@ -499,7 +499,7 @@ fun ScorelineGrid(scorelines: List<ScorelineProbability>, language: AppLanguage)
                 Text(
                     text = LocalizedFormatter.formatPercent(sc.probability * 100, language),
                     style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
-                    color = ext.positive
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
                 )
             }
         }
@@ -855,7 +855,7 @@ fun FixtureRowCard(
                     Text(
                         text = "${LocalizedFormatter.formatInt(stats.winPct, language)}%",
                         style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                        color = ext.positive,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
                 }
@@ -902,7 +902,7 @@ fun FixtureRowCard(
                     Text(
                         text = "${LocalizedFormatter.formatInt(stats.drawPct, language)}%",
                         style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                        color = ext.danger,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
                 }
