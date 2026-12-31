@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.WarningAmber
@@ -77,6 +78,7 @@ import com.example.ui.AiReportUiState
 import com.example.ui.FifteenMarketUiState
 import com.example.ui.components.FormPills
 import com.example.ui.components.GoalBinCard
+import com.example.ui.components.KickoffCountdownBadge
 import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.OddsMovementChart
 import com.example.ui.components.PitchTacticalLinesOverlay
@@ -240,6 +242,15 @@ fun MatchDetailScreen(
                         Text(f.awayTeam.name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2)
                         FormPills(f.awayTeam.form)
                     }
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    KickoffCountdownBadge(
+                        kickoffUtc = f.kickoffUtc,
+                        status = f.status,
+                        language = language,
+                        compact = true
+                    )
                 }
                 if (isLoadingDetail) {
                     Spacer(Modifier.height(10.dp))
@@ -960,11 +971,15 @@ private fun TrackBetActionRow(
     when {
         isTracked && canEdit -> OutlinedButton(
             onClick = onRemove,
+            border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth().testTag("remove_bet_$tagSuffix")
         ) {
-            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = ext.danger)
-            Spacer(Modifier.size(6.dp))
-            Text("${s.betTracked} · ${s.removeBet}", color = ext.danger)
+            Icon(
+                imageVector = Icons.Default.RemoveCircleOutline,
+                contentDescription = s.removeBet,
+                modifier = Modifier.size(20.dp),
+                tint = ext.danger
+            )
         }
         isTracked && !canEdit -> StatusPill(s.evtLockedPreMatch, ext.infoContainer, ext.info)
         canEdit -> Button(
@@ -991,13 +1006,16 @@ private fun TrackBetCompactAction(
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
     when {
-        isTracked && canEdit -> OutlinedButton(
+        isTracked && canEdit -> IconButton(
             onClick = onRemove,
             modifier = Modifier.testTag("remove_mkt_$tagSuffix")
         ) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.positive)
-            Spacer(Modifier.size(4.dp))
-            Text(s.removeBet, color = ext.danger, maxLines = 1)
+            Icon(
+                imageVector = Icons.Default.RemoveCircleOutline,
+                contentDescription = s.removeBet,
+                tint = ext.danger,
+                modifier = Modifier.size(24.dp)
+            )
         }
         isTracked && !canEdit -> StatusPill(s.betTracked, ext.positiveContainer, ext.positive)
         canEdit -> IconButton(

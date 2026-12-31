@@ -110,19 +110,19 @@ object LocalizedFormatter {
     fun formatLocalTime(utcMillis: Long, language: AppLanguage): String {
         val fmt = SimpleDateFormat("HH:mm", Locale.US)
         fmt.timeZone = resolveTimeZone()
-        return localizeDigits(fmt.format(Date(utcMillis)), language)
+        return "\u2066${localizeDigits(fmt.format(Date(utcMillis)), language)}\u2069"
     }
 
     fun formatLocalDate(utcMillis: Long, language: AppLanguage): String {
         val fmt = SimpleDateFormat("EEE, dd MMM", Locale.US)
         fmt.timeZone = resolveTimeZone()
-        return localizeDigits(fmt.format(Date(utcMillis)), language)
+        return "\u2066${localizeDigits(fmt.format(Date(utcMillis)), language)}\u2069"
     }
 
     fun formatDateTime(utcMillis: Long, language: AppLanguage): String {
         val fmt = SimpleDateFormat("dd MMM • HH:mm", Locale.US)
         fmt.timeZone = resolveTimeZone()
-        return localizeDigits(fmt.format(Date(utcMillis)), language)
+        return "\u2066${localizeDigits(fmt.format(Date(utcMillis)), language)}\u2069"
     }
 
     fun localizeDigits(input: String, language: AppLanguage): String {

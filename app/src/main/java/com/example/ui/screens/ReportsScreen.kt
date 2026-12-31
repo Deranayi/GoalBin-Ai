@@ -56,6 +56,7 @@ import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.domain.model.BettingSlip
+import com.example.domain.model.MatchStatus
 import com.example.domain.model.SelectionSettlement
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
@@ -65,6 +66,7 @@ import com.example.ui.components.DashedTicketDivider
 import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.GoalBinCard
+import com.example.ui.components.KickoffCountdownBadge
 import com.example.ui.components.ReliabilityArcGauge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamLogoPair
@@ -482,6 +484,20 @@ private fun TrackedBetsTabContent(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
+                    if (pred.kickoffUtc > 0L) {
+                        val predStatus = if (pred.settlement == SelectionSettlement.PENDING && pred.kickoffUtc > now) {
+                            MatchStatus.SCHEDULED
+                        } else {
+                            MatchStatus.FINISHED
+                        }
+                        KickoffCountdownBadge(
+                            kickoffUtc = pred.kickoffUtc,
+                            status = predStatus,
+                            language = lang,
+                            compact = false
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(sLoc, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ext.positive)
                         Text(

@@ -71,6 +71,7 @@ import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
 import com.example.domain.model.BettingSlip
 import com.example.domain.model.FixtureSummary
+import com.example.domain.model.MatchStatus
 import com.example.domain.model.SelectionSettlement
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
@@ -79,6 +80,7 @@ import com.example.ui.components.DashedTicketDivider
 import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.IsometricPitchEmptyState
+import com.example.ui.components.KickoffCountdownBadge
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamLogoPair
@@ -488,6 +490,19 @@ private fun FullSlipCard(
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     RiskBadge(sel.riskLevel)
+                                }
+                                if (sel.kickoffUtc > 0L) {
+                                    val selStatus = if (sel.settlement == SelectionSettlement.PENDING && sel.kickoffUtc > System.currentTimeMillis()) {
+                                        MatchStatus.SCHEDULED
+                                    } else {
+                                        MatchStatus.FINISHED
+                                    }
+                                    KickoffCountdownBadge(
+                                        kickoffUtc = sel.kickoffUtc,
+                                        status = selStatus,
+                                        language = language,
+                                        compact = false
+                                    )
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),

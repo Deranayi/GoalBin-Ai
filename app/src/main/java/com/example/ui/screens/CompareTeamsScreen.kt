@@ -79,6 +79,7 @@ import com.example.ui.CompareTeamOption
 import com.example.ui.CompareTeamsResult
 import com.example.ui.MainUiState
 import com.example.ui.components.GoalBinCard
+import com.example.ui.components.KickoffCountdownBadge
 import com.example.ui.components.ProbabilityTriBar
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ScorelineGrid
@@ -1029,11 +1030,11 @@ private fun UpcomingScheduledMatchCard(
                     style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
                     color = ext.positive
                 )
-                Text(
-                    text = LocalizedFormatter.formatDateTime(fixture.kickoffUtc, language),
-                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
+                KickoffCountdownBadge(
+                    kickoffUtc = fixture.kickoffUtc,
+                    status = fixture.status,
+                    language = language,
+                    compact = true
                 )
                 if (!fixture.venue.isNullOrBlank()) {
                     Text(

@@ -33,8 +33,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -893,14 +897,13 @@ fun FixtureRowCard(
                         color = if (isLive) ext.positive else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
-                } else {
-                    Text(
-                        text = LocalizedFormatter.formatDateTime(fixture.kickoffUtc, language),
-                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                        color = ext.textMuted,
-                        maxLines = 1
-                    )
                 }
+                KickoffCountdownBadge(
+                    kickoffUtc = fixture.kickoffUtc,
+                    status = fixture.status,
+                    language = language,
+                    compact = true
+                )
             }
 
             Column(
@@ -1293,5 +1296,124 @@ private fun rememberFixtureStripMetrics(fixture: FixtureSummary): FixtureStripMe
             formSparkline = formSeries
         )
     }
+}
+
+/**
+ * Reusable live-updating match date, local kickoff time, and countdown pill.
+ * Ticks every 1s for matches within 24h, every 30s when farther out, and stops for live/finished fixtures.
+ */
+@Composable
+fun KickoffCountdownBadge(
+    kickoffUtc: Long,
+    status: MatchStatus,
+    language: AppLanguage,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val ext = GoalBinThemeDefaults.colors
+    val shouldTick = status == MatchStatus.SCHEDULED && kickoffUtc > 0L
+    val nowMillis by produceState(initialValue = System.currentTimeMillis(), key1 = kickoffUtc, key2 = shouldTick) {
+        if (!shouldTick) return@produceState
+        while (true) {
+            val now = System.currentTimeMillis()
+            value = now
+            val remaining = kickoffUtc - now
+            if (remaining <= -60_000L) break
+            delay(if (remaining in 1L..86_400_000L) 1_000L else 30_000L)
+        }
+    }
+
+    val remainingMs = kickoffUtc - nowMillis
+    val dateTimeText = if (kickoffUtc > 0L) LocalizedFormatter.formatDateTime(kickoffUtc, language) else "—"
+    val isUrgent = shouldTick && remainingMs in 1L..3_600_000L
+    val countdownText = if (shouldTick) formatKickoffCountdown(remainingMs, language) else null
+    val pillAccent = if (isUrgent) ext.warning else ext.positive
+    val pillBg = if (isUrgent) ext.warningContainer else ext.positiveContainer
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Schedule,
+                contentDescription = null,
+                tint = ext.textMuted,
+                modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+            )
+            Text(
+                text = dateTimeText,
+                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        if (!countdownText.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = pillBg,
+                border = BorderStroke(0.8.dp, pillAccent.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Timer,
+                        contentDescription = null,
+                        tint = pillAccent,
+                        modifier = Modifier.size(if (compact) 11.dp else 12.dp)
+                    )
+                    Text(
+                        text = countdownText,
+                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                        color = pillAccent,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun formatKickoffCountdown(remainingMs: Long, language: AppLanguage): String {
+    if (remainingMs <= 0L) {
+        return when (language) {
+            AppLanguage.PERSIAN -> "در حال شروع"
+            AppLanguage.SORANI -> "بەم زووانە"
+            AppLanguage.ENGLISH -> "Starting soon"
+        }
+    }
+    val totalSec = remainingMs / 1000L
+    val days = totalSec / 86400L
+    val hours = (totalSec % 86400L) / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    val raw = if (days > 0L) {
+        val dUnit = when (language) {
+            AppLanguage.PERSIAN -> "ر"
+            AppLanguage.SORANI -> "ڕ"
+            AppLanguage.ENGLISH -> "d"
+        }
+        val hUnit = when (language) {
+            AppLanguage.PERSIAN -> "س"
+            AppLanguage.SORANI -> "ک"
+            AppLanguage.ENGLISH -> "h"
+        }
+        val mUnit = when (language) {
+            AppLanguage.PERSIAN -> "د"
+            AppLanguage.SORANI -> "خ"
+            AppLanguage.ENGLISH -> "m"
+        }
+        "${days}$dUnit ${hours.toString().padStart(2, '0')}$hUnit ${mins.toString().padStart(2, '0')}$mUnit"
+    } else {
+        "\u2066${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}\u2069"
+    }
+    return LocalizedFormatter.localizeDigits(raw, language)
 }
 

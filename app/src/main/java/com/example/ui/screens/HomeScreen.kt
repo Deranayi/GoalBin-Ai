@@ -73,6 +73,7 @@ import com.example.ui.MainUiState
 import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.IsometricPitchEmptyState
+import com.example.ui.components.KickoffCountdownBadge
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StadiumRadarOverlay
@@ -471,6 +472,8 @@ fun HomeScreen(
                 val (homeLogo, awayLogo) = findTeamLogos(state.fixtures, opp.fixtureId, opp.homeTeam, opp.awayTeam)
                 OpportunityCard(
                     market = opp,
+                    kickoffUtc = matchedFixture?.kickoffUtc ?: 0L,
+                    status = matchedFixture?.status ?: MatchStatus.SCHEDULED,
                     homeLogoUrl = homeLogo,
                     awayLogoUrl = awayLogo,
                     language = lang,
@@ -728,6 +731,12 @@ private fun CompactLiveMatchRow(
                     containerColor = ext.positiveContainer,
                     contentColor = ext.positive
                 )
+                Text(
+                    text = LocalizedFormatter.formatDateTime(fixture.kickoffUtc, language),
+                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                    color = ext.textMuted,
+                    maxLines = 1
+                )
             }
 
             Row(
@@ -876,6 +885,8 @@ private fun SlipPreviewCard(
 @Composable
 private fun OpportunityCard(
     market: EvaluatedMarket,
+    kickoffUtc: Long,
+    status: MatchStatus,
     homeLogoUrl: String?,
     awayLogoUrl: String?,
     language: AppLanguage,
@@ -928,6 +939,15 @@ private fun OpportunityCard(
             }
             Spacer(Modifier.width(6.dp))
             RiskBadge(market.riskLevel)
+        }
+        if (kickoffUtc > 0L) {
+            Spacer(Modifier.height(6.dp))
+            KickoffCountdownBadge(
+                kickoffUtc = kickoffUtc,
+                status = status,
+                language = language,
+                compact = false
+            )
         }
         Spacer(Modifier.height(8.dp))
         HorizontalDivider(color = ext.borderSubtle)
