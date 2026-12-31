@@ -1,0 +1,505 @@
+package com.example.data.repository
+
+import com.example.data.local.FavoriteEntity
+import com.example.data.local.FixtureEntity
+import com.example.data.local.GoalBinDao
+import com.example.data.local.LeagueEntity
+import com.example.data.local.MatchReportEntity
+import com.example.data.local.NewsEntity
+import com.example.data.local.OddsSnapshotEntity
+import com.example.data.local.PredictionEntity
+import com.example.data.local.SlipEntity
+import com.example.data.local.SlipSelectionEntity
+import com.example.data.remote.FootballApiManager
+import com.example.domain.analytics.MarketScanner
+import com.example.domain.analytics.StatisticalEngine
+import com.example.domain.model.AiReportOutput
+import com.example.domain.model.BettingSlip
+import com.example.domain.model.EvaluatedMarket
+import com.example.domain.model.FixtureSummary
+import com.example.domain.model.MatchAnalysis
+import com.example.domain.model.MatchStatus
+import com.example.domain.model.NewsArticle
+import com.example.domain.model.OddsMovementSummary
+import com.example.domain.model.OddsSnapshot
+import com.example.domain.model.PredictionRecord
+import com.example.domain.model.ProviderHealth
+import com.example.domain.model.RiskLevel
+import com.example.domain.model.SelectionSettlement
+import com.example.domain.model.SlipSelection
+import com.example.domain.model.SlipTier
+import com.example.domain.model.TeamInfo
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import kotlin.math.abs
+
+class GoalBinRepository(
+    private val dao: GoalBinDao,
+    val apiManager: FootballApiManager
+) {
+    val fixturesFlow: Flow<List<FixtureSummary>> = combine(
+        dao.observeAllFixtures(),
+        dao.observeFavoriteIds()
+    ) { entities, favIds ->
+        val favSet = favIds.toSet()
+        entities.map { it.toDomain(favSet.contains(it.id)) }
+    }
+
+    val newsFlow: Flow<List<NewsArticle>> = dao.observeNews().map { list ->
+        list.map {
+            NewsArticle(
+                id = it.id,
+                title = it.title,
+                summary = it.summary,
+                sourceName = it.sourceName,
+                sourceUrl = it.sourceUrl,
+                publishedAtUtc = it.publishedAtUtc,
+                isVerifiedSource = it.isVerifiedSource,
+                category = it.category
+            )
+        }
+    }
+
+    val predictionsFlow: Flow<List<PredictionRecord>> = dao.observeAllPredictions().map { list ->
+        list.map {
+            PredictionRecord(
+                id = it.id,
+                fixtureId = it.fixtureId,
+                homeTeam = it.homeTeam,
+                awayTeam = it.awayTeam,
+                leagueName = it.leagueName,
+                marketName = it.marketName,
+                selectionLabel = it.selectionLabel,
+                originalProbability = it.originalProbability,
+                originalOdds = it.originalOdds,
+                fairOdds = it.fairOdds,
+                originalEv = it.originalEv,
+                predictionConfidence = it.predictionConfidence,
+                dataConfidence = it.dataConfidence,
+                dataSources = it.dataSources,
+                modelVersion = it.modelVersion,
+                aiExplanation = it.aiExplanation,
+                settlement = runCatching { SelectionSettlement.valueOf(it.settlement) }
+                    .getOrDefault(SelectionSettlement.PENDING),
+                createdAtUtc = it.createdAtUtc,
+                kickoffUtc = it.kickoffUtc
+            )
+        }
+    }
+
+    val slipsFlow: Flow<List<BettingSlip>> = dao.observeAllSlips().map { entities ->
+        entities.map { slip ->
+            val sels = dao.getSelectionsForSlip(slip.id).map { s ->
+                SlipSelection(
+                    fixtureId = s.fixtureId,
+                    homeTeam = s.homeTeam,
+                    awayTeam = s.awayTeam,
+                    leagueName = s.leagueName,
+                    kickoffUtc = s.kickoffUtc,
+                    marketKey = s.marketKey,
+                    marketName = s.marketName,
+                    selectionKey = s.selectionKey,
+                    selectionLabel = s.selectionLabel,
+                    estimatedProbability = s.estimatedProbability,
+                    oddsUsed = s.oddsUsed,
+                    isFairOddsOnly = s.isFairOddsOnly,
+                    expectedValue = s.expectedValue,
+                    predictionConfidence = s.predictionConfidence,
+                    dataConfidence = s.dataConfidence,
+                    riskLevel = runCatching { RiskLevel.valueOf(s.riskLevel) }.getOrDefault(RiskLevel.MEDIUM),
+                    rationale = s.rationale,
+                    settlement = runCatching { SelectionSettlement.valueOf(s.settlement) }
+                        .getOrDefault(SelectionSettlement.PENDING),
+                    correlationFlag = s.correlationFlag
+                )
+            }
+            BettingSlip(
+                id = slip.id,
+                dateKey = slip.dateKey,
+                tier = runCatching { SlipTier.valueOf(slip.tier) }.getOrDefault(SlipTier.NORMAL),
+                version = slip.version,
+                selections = sels,
+                combinedOdds = slip.combinedOdds,
+                combinedProbability = slip.combinedProbability,
+                isSimulation = slip.isSimulation,
+                isNoBet = slip.isNoBet,
+                noBetReason = slip.noBetReason,
+                correlationWarning = slip.correlationWarning,
+                versionNote = slip.versionNote,
+                createdAtUtc = slip.createdAtUtc,
+                updatedAtUtc = slip.updatedAtUtc,
+                simulatedStake = slip.simulatedStake,
+                simulatedProfitLoss = slip.simulatedProfitLoss
+            )
+        }
+    }
+
+    val reportsFlow: Flow<List<Pair<MatchReportEntity, AiReportOutput>>> = dao.observeAllReports().map { list ->
+        list.map { it to it.toAiReportOutput() }
+    }
+
+    fun getProviderHealth(): List<ProviderHealth> = apiManager.getProviderHealthList()
+
+    suspend fun syncAllData(): Result<Int> = runCatching {
+        val leagues = apiManager.supportedLeagues.map {
+            LeagueEntity(it.id, it.slug, it.name, it.country, it.logoUrl, it.provider, System.currentTimeMillis())
+        }
+        dao.upsertLeagues(leagues)
+
+        val fixtures = apiManager.fetchFixturesForLeagues()
+        if (fixtures.isNotEmpty()) {
+            dao.upsertFixtures(fixtures.map { it.toEntity() })
+            // Persist real timestamped odds snapshots ONLY when real bookmaker odds exist
+            val snapshots = mutableListOf<OddsSnapshotEntity>()
+            val now = System.currentTimeMillis()
+            for (f in fixtures) {
+                f.homeBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "1", decimalOdds = it, timestampUtc = now)) }
+                f.drawBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "X", decimalOdds = it, timestampUtc = now)) }
+                f.awayBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "2", decimalOdds = it, timestampUtc = now)) }
+                f.over25BookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "OU", selectionKey = "O2.5", decimalOdds = it, timestampUtc = now)) }
+            }
+            if (snapshots.isNotEmpty()) dao.insertOddsSnapshots(snapshots)
+
+            // Generate daily slips strictly from verified upcoming matches
+            val analyses = fixtures
+                .filter { it.status == MatchStatus.SCHEDULED }
+                .map { MarketScanner.analyzeFixture(it) }
+            val dailySlips = MarketScanner.generateDailySlips(analyses, now)
+            dailySlips.forEach { saveSlip(it) }
+
+            // Settle any pending pre-match predictions whose fixtures are now FINISHED
+            settleCompletedPredictions(fixtures)
+        }
+
+        val news = apiManager.fetchLatestNews()
+        if (news.isNotEmpty()) {
+            dao.upsertNews(
+                news.map {
+                    NewsEntity(it.id, it.title, it.summary, it.sourceName, it.sourceUrl, it.publishedAtUtc, it.isVerifiedSource, it.category)
+                }
+            )
+        }
+        fixtures.size
+    }
+
+    suspend fun loadFullMatchAnalysis(fixture: FixtureSummary): MatchAnalysis {
+        val detail = apiManager.fetchFixtureDetail(fixture)
+        val rawSnapshots = dao.getOddsSnapshotsForFixture(fixture.id)
+        val movementSummaries = buildOddsMovement(rawSnapshots)
+
+        val analysis = MarketScanner.analyzeFixture(
+            fixture = fixture,
+            homeStats = detail?.homeStats,
+            awayStats = detail?.awayStats,
+            events = detail?.events.orEmpty(),
+            lineup = detail?.lineup,
+            oddsMovement = movementSummaries,
+            h2hSummary = detail?.h2hSummary
+        )
+
+        // Lock immutable pre-match prediction record when fixture hasn't started yet
+        if (fixture.status == MatchStatus.SCHEDULED) {
+            analysis.bestStatisticalPick?.let { pick ->
+                recordImmutablePrediction(fixture, pick)
+            }
+        }
+        return analysis
+    }
+
+    private suspend fun recordImmutablePrediction(fixture: FixtureSummary, pick: EvaluatedMarket) {
+        val id = "pred_${fixture.id}_${pick.marketKey}_${pick.selectionKey}"
+        dao.insertPredictionImmutable(
+            PredictionEntity(
+                id = id,
+                fixtureId = fixture.id,
+                homeTeam = fixture.homeTeam.name,
+                awayTeam = fixture.awayTeam.name,
+                leagueName = fixture.leagueName,
+                marketKey = pick.marketKey,
+                marketName = pick.marketName,
+                selectionKey = pick.selectionKey,
+                selectionLabel = pick.selectionLabel,
+                originalProbability = pick.estimatedProbability,
+                originalOdds = pick.bookmakerOdds,
+                fairOdds = pick.fairOdds,
+                originalEv = pick.expectedValue,
+                predictionConfidence = pick.predictionConfidence,
+                dataConfidence = pick.dataConfidence,
+                dataSources = fixture.sourceProvider,
+                modelVersion = StatisticalEngine.MODEL_VERSION,
+                aiExplanation = null,
+                settlement = SelectionSettlement.PENDING.name,
+                createdAtUtc = System.currentTimeMillis(),
+                kickoffUtc = fixture.kickoffUtc
+            )
+        )
+    }
+
+    private suspend fun settleCompletedPredictions(latestFixtures: List<FixtureSummary>) {
+        val byId = latestFixtures.associateBy { it.id }
+        val pending = dao.getPendingPredictions()
+        for (pred in pending) {
+            val f = byId[pred.fixtureId] ?: continue
+            if (f.status == MatchStatus.POSTPONED || f.status == MatchStatus.CANCELLED) {
+                dao.settlePrediction(pred.id, SelectionSettlement.VOID.name)
+                continue
+            }
+            if (f.status != MatchStatus.FINISHED || f.homeScore == null || f.awayScore == null) continue
+            val settlement = evaluateSelectionOutcome(pred.marketKey, pred.selectionKey, f.homeScore, f.awayScore)
+            if (settlement != SelectionSettlement.PENDING) {
+                dao.settlePrediction(pred.id, settlement.name)
+            }
+        }
+    }
+
+    private fun evaluateSelectionOutcome(marketKey: String, selKey: String, hg: Int, ag: Int): SelectionSettlement {
+        val total = hg + ag
+        return when (marketKey) {
+            "1X2" -> when (selKey) {
+                "1" -> if (hg > ag) SelectionSettlement.WON else SelectionSettlement.LOST
+                "X" -> if (hg == ag) SelectionSettlement.WON else SelectionSettlement.LOST
+                "2" -> if (ag > hg) SelectionSettlement.WON else SelectionSettlement.LOST
+                else -> SelectionSettlement.VOID
+            }
+            "DC" -> when (selKey) {
+                "1X" -> if (hg >= ag) SelectionSettlement.WON else SelectionSettlement.LOST
+                "X2" -> if (ag >= hg) SelectionSettlement.WON else SelectionSettlement.LOST
+                "12" -> if (hg != ag) SelectionSettlement.WON else SelectionSettlement.LOST
+                else -> SelectionSettlement.VOID
+            }
+            "DNB" -> when {
+                hg == ag -> SelectionSettlement.VOID
+                selKey == "DNB_1" && hg > ag -> SelectionSettlement.WON
+                selKey == "DNB_2" && ag > hg -> SelectionSettlement.WON
+                else -> SelectionSettlement.LOST
+            }
+            "OU" -> when (selKey) {
+                "O0.5" -> if (total > 0) SelectionSettlement.WON else SelectionSettlement.LOST
+                "O1.5" -> if (total > 1) SelectionSettlement.WON else SelectionSettlement.LOST
+                "O2.5" -> if (total > 2) SelectionSettlement.WON else SelectionSettlement.LOST
+                "O3.5" -> if (total > 3) SelectionSettlement.WON else SelectionSettlement.LOST
+                "U2.5" -> if (total <= 2) SelectionSettlement.WON else SelectionSettlement.LOST
+                "U3.5" -> if (total <= 3) SelectionSettlement.WON else SelectionSettlement.LOST
+                else -> SelectionSettlement.VOID
+            }
+            "BTTS" -> when (selKey) {
+                "YES" -> if (hg > 0 && ag > 0) SelectionSettlement.WON else SelectionSettlement.LOST
+                "NO" -> if (hg == 0 || ag == 0) SelectionSettlement.WON else SelectionSettlement.LOST
+                else -> SelectionSettlement.VOID
+            }
+            else -> SelectionSettlement.PENDING
+        }
+    }
+
+    suspend fun saveSlip(slip: BettingSlip) {
+        val entity = SlipEntity(
+            id = slip.id,
+            dateKey = slip.dateKey,
+            tier = slip.tier.name,
+            version = slip.version,
+            combinedOdds = slip.combinedOdds,
+            combinedProbability = slip.combinedProbability,
+            isSimulation = slip.isSimulation,
+            isNoBet = slip.isNoBet,
+            noBetReason = slip.noBetReason,
+            correlationWarning = slip.correlationWarning,
+            versionNote = slip.versionNote,
+            createdAtUtc = slip.createdAtUtc,
+            updatedAtUtc = slip.updatedAtUtc,
+            simulatedStake = slip.simulatedStake,
+            simulatedProfitLoss = slip.simulatedProfitLoss
+        )
+        val selectionEntities = slip.selections.map { s ->
+            SlipSelectionEntity(
+                slipId = slip.id,
+                fixtureId = s.fixtureId,
+                homeTeam = s.homeTeam,
+                awayTeam = s.awayTeam,
+                leagueName = s.leagueName,
+                kickoffUtc = s.kickoffUtc,
+                marketKey = s.marketKey,
+                marketName = s.marketName,
+                selectionKey = s.selectionKey,
+                selectionLabel = s.selectionLabel,
+                estimatedProbability = s.estimatedProbability,
+                oddsUsed = s.oddsUsed,
+                isFairOddsOnly = s.isFairOddsOnly,
+                expectedValue = s.expectedValue,
+                predictionConfidence = s.predictionConfidence,
+                dataConfidence = s.dataConfidence,
+                riskLevel = s.riskLevel.name,
+                rationale = s.rationale,
+                settlement = s.settlement.name,
+                correlationFlag = s.correlationFlag
+            )
+        }
+        dao.saveSlipWithSelections(entity, selectionEntities)
+    }
+
+    suspend fun saveAiReport(fixture: FixtureSummary, report: AiReportOutput) {
+        val entity = MatchReportEntity(
+            id = "rep_${fixture.id}_${report.languageCode}",
+            fixtureId = fixture.id,
+            homeTeam = fixture.homeTeam.name,
+            awayTeam = fixture.awayTeam.name,
+            leagueName = fixture.leagueName,
+            languageCode = report.languageCode,
+            recommendation = report.recommendation,
+            summary = report.summary,
+            tacticalAnalysis = report.tacticalAnalysis,
+            supportingArgsJson = JSONArray(report.supportingArguments).toString(),
+            counterArgsJson = JSONArray(report.counterArguments).toString(),
+            missingInfoJson = JSONArray(report.missingInformation).toString(),
+            confidenceExplanation = report.confidenceExplanation,
+            riskClassification = report.riskClassification,
+            marketsToAvoidJson = JSONArray(report.marketsToAvoid).toString(),
+            conclusion = report.conclusion,
+            modelUsed = report.modelUsed,
+            generatedAtUtc = report.generatedAtUtc
+        )
+        dao.upsertReport(entity)
+    }
+
+    suspend fun getCachedAiReport(fixtureId: String, languageCode: String): AiReportOutput? =
+        dao.getReportForFixture(fixtureId, languageCode)?.toAiReportOutput()
+
+    suspend fun toggleFavorite(fixtureId: String, currentlyFavorite: Boolean) {
+        if (currentlyFavorite) dao.removeFavorite(fixtureId)
+        else dao.addFavorite(FavoriteEntity(fixtureId, System.currentTimeMillis()))
+    }
+
+    suspend fun clearCache() {
+        dao.clearApiCache()
+    }
+
+    private fun buildOddsMovement(raw: List<OddsSnapshotEntity>): List<OddsMovementSummary> {
+        if (raw.isEmpty()) return emptyList()
+        return raw.groupBy { it.marketKey to it.selectionKey }.mapNotNull { (key, list) ->
+            val sorted = list.sortedBy { it.timestampUtc }
+            if (sorted.size < 2) return@mapNotNull null
+            val open = sorted.first().decimalOdds
+            val curr = sorted.last().decimalOdds
+            val movePct = ((curr - open) / open) * 100.0
+            val probShift = (StatisticalEngine.impliedProbability(curr) - StatisticalEngine.impliedProbability(open)) * 100.0
+            OddsMovementSummary(
+                marketKey = key.first,
+                selectionKey = key.second,
+                openingOdds = open,
+                currentOdds = curr,
+                movementPercent = movePct,
+                impliedProbShiftPercent = probShift,
+                snapshots = sorted.map {
+                    OddsSnapshot(it.id, it.fixtureId, it.provider, it.marketKey, it.selectionKey, it.decimalOdds, it.timestampUtc)
+                },
+                isSharpMove = abs(movePct) >= 8.0,
+                valueStillValid = movePct >= -10.0
+            )
+        }
+    }
+
+    private fun FixtureSummary.toEntity() = FixtureEntity(
+        id = id,
+        leagueId = leagueId,
+        leagueSlug = leagueSlug,
+        leagueName = leagueName,
+        country = country,
+        homeTeamId = homeTeam.id,
+        homeTeamName = homeTeam.name,
+        homeTeamShort = homeTeam.shortName,
+        homeTeamLogo = homeTeam.logoUrl,
+        homeTeamForm = homeTeam.form,
+        homePlayed = homeTeam.played,
+        homeWins = homeTeam.wins,
+        homeDraws = homeTeam.draws,
+        homeLosses = homeTeam.losses,
+        homeGoalsFor = homeTeam.goalsFor,
+        homeGoalsAgainst = homeTeam.goalsAgainst,
+        homeRank = homeTeam.leagueRank,
+        homePoints = homeTeam.points,
+        awayTeamId = awayTeam.id,
+        awayTeamName = awayTeam.name,
+        awayTeamShort = awayTeam.shortName,
+        awayTeamLogo = awayTeam.logoUrl,
+        awayTeamForm = awayTeam.form,
+        awayPlayed = awayTeam.played,
+        awayWins = awayTeam.wins,
+        awayDraws = awayTeam.draws,
+        awayLosses = awayTeam.losses,
+        awayGoalsFor = awayTeam.goalsFor,
+        awayGoalsAgainst = awayTeam.goalsAgainst,
+        awayRank = awayTeam.leagueRank,
+        awayPoints = awayTeam.points,
+        kickoffUtc = kickoffUtc,
+        status = status.name,
+        clockDisplay = clockDisplay,
+        homeScore = homeScore,
+        awayScore = awayScore,
+        homeHalfScore = homeHalfScore,
+        awayHalfScore = awayHalfScore,
+        venue = venue,
+        homeBookOdds = homeBookOdds,
+        drawBookOdds = drawBookOdds,
+        awayBookOdds = awayBookOdds,
+        over25BookOdds = over25BookOdds,
+        under25BookOdds = under25BookOdds,
+        sourceProvider = sourceProvider,
+        lastUpdatedUtc = lastUpdatedUtc
+    )
+
+    private fun FixtureEntity.toDomain(isFav: Boolean) = FixtureSummary(
+        id = id,
+        leagueId = leagueId,
+        leagueSlug = leagueSlug,
+        leagueName = leagueName,
+        country = country,
+        homeTeam = TeamInfo(
+            id = homeTeamId, name = homeTeamName, shortName = homeTeamShort, logoUrl = homeTeamLogo,
+            form = homeTeamForm, leagueRank = homeRank, points = homePoints, played = homePlayed,
+            wins = homeWins, draws = homeDraws, losses = homeLosses, goalsFor = homeGoalsFor, goalsAgainst = homeGoalsAgainst
+        ),
+        awayTeam = TeamInfo(
+            id = awayTeamId, name = awayTeamName, shortName = awayTeamShort, logoUrl = awayTeamLogo,
+            form = awayTeamForm, leagueRank = awayRank, points = awayPoints, played = awayPlayed,
+            wins = awayWins, draws = awayDraws, losses = awayLosses, goalsFor = awayGoalsFor, goalsAgainst = awayGoalsAgainst
+        ),
+        kickoffUtc = kickoffUtc,
+        status = runCatching { MatchStatus.valueOf(status) }.getOrDefault(MatchStatus.SCHEDULED),
+        clockDisplay = clockDisplay,
+        homeScore = homeScore,
+        awayScore = awayScore,
+        homeHalfScore = homeHalfScore,
+        awayHalfScore = awayHalfScore,
+        venue = venue,
+        homeBookOdds = homeBookOdds,
+        drawBookOdds = drawBookOdds,
+        awayBookOdds = awayBookOdds,
+        over25BookOdds = over25BookOdds,
+        under25BookOdds = under25BookOdds,
+        sourceProvider = sourceProvider,
+        lastUpdatedUtc = lastUpdatedUtc,
+        isFavorite = isFav
+    )
+
+    private fun MatchReportEntity.toAiReportOutput(): AiReportOutput = AiReportOutput(
+        recommendation = recommendation,
+        summary = summary,
+        tacticalAnalysis = tacticalAnalysis,
+        supportingArguments = parseStringArray(supportingArgsJson),
+        counterArguments = parseStringArray(counterArgsJson),
+        missingInformation = parseStringArray(missingInfoJson),
+        confidenceExplanation = confidenceExplanation,
+        riskClassification = riskClassification,
+        marketsToAvoid = parseStringArray(marketsToAvoidJson),
+        conclusion = conclusion,
+        languageCode = languageCode,
+        generatedAtUtc = generatedAtUtc,
+        modelUsed = modelUsed
+    )
+
+    private fun parseStringArray(json: String): List<String> = runCatching {
+        val arr = JSONArray(json)
+        (0 until arr.length()).map { arr.optString(it) }
+    }.getOrDefault(emptyList())
+}

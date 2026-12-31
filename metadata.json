@@ -1,0 +1,6 @@
+{
+  "name": "GoalBin AI",
+  "description": "Professional Android football analytics, quantitative modeling, market value scanner, and AI-powered daily slips in English, Persian, and Kurdish Sorani.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,114 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface GoalBinDao {
+    // Fixtures
+    @Query("SELECT * FROM fixtures ORDER BY CASE status WHEN 'LIVE' THEN 0 WHEN 'HALFTIME' THEN 0 WHEN 'SCHEDULED' THEN 1 WHEN 'FINISHED' THEN 2 ELSE 3 END, kickoffUtc ASC")
+    fun observeAllFixtures(): Flow<List<FixtureEntity>>
+
+    @Query("SELECT * FROM fixtures WHERE id = :fixtureId LIMIT 1")
+    suspend fun getFixtureById(fixtureId: String): FixtureEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFixtures(fixtures: List<FixtureEntity>)
+
+    // Leagues
+    @Query("SELECT * FROM leagues ORDER BY name ASC")
+    fun observeLeagues(): Flow<List<LeagueEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLeagues(leagues: List<LeagueEntity>)
+
+    // Favorites
+    @Query("SELECT fixtureId FROM favorites")
+    fun observeFavoriteIds(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addFavorite(favorite: FavoriteEntity)
+
+    @Query("DELETE FROM favorites WHERE fixtureId = :fixtureId")
+    suspend fun removeFavorite(fixtureId: String)
+
+    // Odds Snapshots
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertOddsSnapshots(snapshots: List<OddsSnapshotEntity>)
+
+    @Query("SELECT * FROM odds_snapshots WHERE fixtureId = :fixtureId ORDER BY timestampUtc ASC")
+    suspend fun getOddsSnapshotsForFixture(fixtureId: String): List<OddsSnapshotEntity>
+
+    // Immutable Predictions — IGNORE on conflict so pre-match records are NEVER overwritten
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPredictionImmutable(prediction: PredictionEntity)
+
+    @Query("SELECT * FROM predictions ORDER BY createdAtUtc DESC")
+    fun observeAllPredictions(): Flow<List<PredictionEntity>>
+
+    @Query("SELECT * FROM predictions WHERE settlement = 'PENDING'")
+    suspend fun getPendingPredictions(): List<PredictionEntity>
+
+    @Query("UPDATE predictions SET settlement = :settlement WHERE id = :id AND settlement = 'PENDING'")
+    suspend fun settlePrediction(id: String, settlement: String)
+
+    // Slips & Selections
+    @Query("SELECT * FROM slips ORDER BY dateKey DESC, version DESC, tier ASC")
+    fun observeAllSlips(): Flow<List<SlipEntity>>
+
+    @Query("SELECT * FROM slip_selections WHERE slipId = :slipId")
+    suspend fun getSelectionsForSlip(slipId: String): List<SlipSelectionEntity>
+
+    @Query("SELECT * FROM slip_selections WHERE slipId IN (:slipIds)")
+    fun observeSelectionsForSlips(slipIds: List<String>): Flow<List<SlipSelectionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSlip(slip: SlipEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSlipSelections(selections: List<SlipSelectionEntity>)
+
+    @Query("DELETE FROM slip_selections WHERE slipId = :slipId")
+    suspend fun deleteSelectionsForSlip(slipId: String)
+
+    @Transaction
+    suspend fun saveSlipWithSelections(slip: SlipEntity, selections: List<SlipSelectionEntity>) {
+        insertSlip(slip)
+        deleteSelectionsForSlip(slip.id)
+        if (selections.isNotEmpty()) insertSlipSelections(selections)
+    }
+
+    @Query("UPDATE slip_selections SET settlement = :settlement WHERE id = :id")
+    suspend fun updateSelectionSettlement(id: Long, settlement: String)
+
+    // Match Reports
+    @Query("SELECT * FROM match_reports ORDER BY generatedAtUtc DESC")
+    fun observeAllReports(): Flow<List<MatchReportEntity>>
+
+    @Query("SELECT * FROM match_reports WHERE fixtureId = :fixtureId AND languageCode = :lang LIMIT 1")
+    suspend fun getReportForFixture(fixtureId: String, lang: String): MatchReportEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReport(report: MatchReportEntity)
+
+    // News
+    @Query("SELECT * FROM news_articles ORDER BY publishedAtUtc DESC LIMIT 30")
+    fun observeNews(): Flow<List<NewsEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNews(articles: List<NewsEntity>)
+
+    // API Cache
+    @Query("SELECT * FROM api_cache WHERE cacheKey = :key LIMIT 1")
+    suspend fun getCache(key: String): ApiCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putCache(entry: ApiCacheEntity)
+
+    @Query("DELETE FROM api_cache")
+    suspend fun clearApiCache()
+}

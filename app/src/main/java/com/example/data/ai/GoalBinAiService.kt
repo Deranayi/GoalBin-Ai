@@ -1,0 +1,304 @@
+package com.example.data.ai
+
+import android.util.Log
+import com.example.core.i18n.AppLanguage
+import com.example.domain.model.AiReportOutput
+import com.example.domain.model.EvaluatedMarket
+import com.example.domain.model.FixtureSummary
+import com.example.domain.model.MatchAnalysis
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.util.Locale
+
+private const val TAG = "GoalBinAiService"
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
+
+class GoalBinAiService {
+
+    private val matchReportSchema = Schema.obj(
+        properties = mapOf(
+            "recommendation" to Schema.string(description = "Primary analytical recommendation or NO BET statement"),
+            "summary" to Schema.string(description = "Concise executive match overview strictly grounded in provided data"),
+            "tacticalAnalysis" to Schema.string(description = "Expected tactical dynamics, tempo, and offensive/defensive balance"),
+            "supportingArguments" to Schema.array(
+                items = Schema.string(),
+                description = "Key statistical evidence supporting the top selections"
+            ),
+            "counterArguments" to Schema.array(
+                items = Schema.string(),
+                description = "Contradictions, variance risks, or reasons against the prediction"
+            ),
+            "missingInformation" to Schema.array(
+                items = Schema.string(),
+                description = "Data gaps such as missing official lineups, bookmaker odds, or injury news"
+            ),
+            "confidenceExplanation" to Schema.string(description = "Explanation contrasting Prediction Confidence vs Data Confidence"),
+            "riskClassification" to Schema.string(description = "LOW, MEDIUM, HIGH, or VERY_HIGH with brief reason"),
+            "marketsToAvoid" to Schema.array(
+                items = Schema.string(),
+                description = "Specific markets to avoid due to poor value, variance, or insufficient data"
+            ),
+            "conclusion" to Schema.string(description = "Responsible analytical conclusion without guaranteed-win claims")
+        )
+    )
+
+    private fun reportConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = matchReportSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun chatConfig(level: ThinkingLevel) = generationConfig {
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val systemPrompt = content {
+        text(
+            "You are GoalBin AI, an institutional football analytics and quantitative sports intelligence assistant. " +
+                "STRICT RULES: " +
+                "1. NEVER invent numerical probabilities, bookmaker odds, injuries, lineups, or match events. " +
+                "2. ONLY interpret and explain the exact verified match data and statistical model outputs provided to you. " +
+                "3. Always distinguish Prediction Confidence from Data Confidence. " +
+                "4. Never promise guaranteed wins or risk-free returns. Recommend NO BET when evidence is weak. " +
+                "5. Write your ENTIRE response strictly in the user's requested language (English, Persian/Farsi, or Kurdish Sorani). Do not mix languages."
+        )
+    }
+
+    private val primaryReportModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = reportConfig(ThinkingLevel.LOW),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val fallbackReportModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = reportConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val primaryChatModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = chatConfig(ThinkingLevel.LOW),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val fallbackChatModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = chatConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private fun isTransientFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel, String) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, PRIMARY_MODEL_NAME) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; switching to fallback", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientFailure(e)) throw e
+            Log.w(TAG, "Primary model hit transient error; switching to fallback", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, FALLBACK_MODEL_NAME) }
+    }
+
+    suspend fun generateStructuredMatchReport(
+        analysis: MatchAnalysis,
+        language: AppLanguage
+    ): AiReportOutput {
+        val langName = when (language) {
+            AppLanguage.ENGLISH -> "English"
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
+        }
+        val f = analysis.fixture
+        val topMarkets = analysis.markets.take(8).joinToString("\n") { m ->
+            val evStr = m.expectedValue?.let { String.format(Locale.US, "%+.1f%%", it * 100) } ?: "N/A (no book odds)"
+            "- ${m.marketName}: ${m.selectionLabel} | ModelProb=${pct(m.estimatedProbability)} | FairOdds=${d2(m.fairOdds)} | BookOdds=${m.bookmakerOdds?.let(::d2) ?: "Unavailable"} | EV=$evStr | ValueScore=${m.valueScore}/100 | PredConf=${m.predictionConfidence}/100"
+        }
+        val rejectedStr = analysis.rejectedMarkets.take(4).joinToString("\n") { (m, reason) ->
+            "- ${m.marketName} (${m.selectionLabel}): Rejected — $reason"
+        }
+        val coverageStr = if (analysis.dataCoverageNotes.isEmpty()) "All core inputs present." else analysis.dataCoverageNotes.joinToString("; ")
+
+        val prompt = """
+Generate a complete, structured pre-match intelligence report strictly in $langName.
+
+FIXTURE: ${f.homeTeam.name} vs ${f.awayTeam.name}
+LEAGUE: ${f.leagueName} (${f.country})
+STATUS: ${f.status.name} | DATA SOURCE: ${f.sourceProvider}
+RECORD (W-D-L / Form):
+- Home (${f.homeTeam.name}): ${f.homeTeam.wins ?: "?"}-${f.homeTeam.draws ?: "?"}-${f.homeTeam.losses ?: "?"} | Form: ${f.homeTeam.form ?: "Unavailable"} | Elo: ${analysis.homeElo.toInt()}
+- Away (${f.awayTeam.name}): ${f.awayTeam.wins ?: "?"}-${f.awayTeam.draws ?: "?"}-${f.awayTeam.losses ?: "?"} | Form: ${f.awayTeam.form ?: "Unavailable"} | Elo: ${analysis.awayElo.toInt()}
+
+STATISTICAL MODEL OUTPUTS (Dixon-Coles Poisson + Monte Carlo):
+- Expected Goals (modeled): ${d2(analysis.expectedHomeGoals)} - ${d2(analysis.expectedAwayGoals)}
+- 1X2 Probabilities: Home ${pct(analysis.homeWinProb)} | Draw ${pct(analysis.drawProb)} | Away ${pct(analysis.awayWinProb)}
+- BTTS Yes: ${pct(analysis.bttsYesProb)} | Over 2.5: ${pct(analysis.over25Prob)}
+- Expected Corners (modeled): ${analysis.expectedTotalCorners?.let(::d2) ?: "Unavailable"}
+- Expected Cards (modeled): ${analysis.expectedTotalCards?.let(::d2) ?: "Unavailable"}
+- Prediction Confidence: ${analysis.predictionConfidence}/100
+- Data Confidence: ${analysis.dataConfidence}/100
+- Model Uncertainty (std dev): ${d2(analysis.modelUncertainty)}
+- Sample Size: ${analysis.sampleSizeMatches} matches
+- Top Likely Scorelines: ${analysis.likelyScorelines.take(4).joinToString { "${it.homeGoals}-${it.awayGoals} (${pct(it.probability)})" }}
+
+TOP EVALUATED MARKETS:
+$topMarkets
+
+REJECTED / LOW-QUALITY MARKETS:
+$rejectedStr
+
+MISSING DATA / COVERAGE NOTES:
+$coverageStr
+
+Do NOT invent any missing facts or odds. Write every JSON field strictly in $langName.
+        """.trimIndent()
+
+        val (rawJson, modelUsed) = runWithFallback(primaryReportModel, fallbackReportModel) { model, modelName ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString() to modelName
+        }
+
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("Gemini returned an empty structured response.")
+        }
+
+        val json = JSONObject(rawJson)
+        fun arrList(key: String): List<String> {
+            val arr = json.optJSONArray(key) ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        }
+
+        return AiReportOutput(
+            recommendation = json.optString("recommendation"),
+            summary = json.optString("summary"),
+            tacticalAnalysis = json.optString("tacticalAnalysis"),
+            supportingArguments = arrList("supportingArguments"),
+            counterArguments = arrList("counterArguments"),
+            missingInformation = arrList("missingInformation"),
+            confidenceExplanation = json.optString("confidenceExplanation"),
+            riskClassification = json.optString("riskClassification"),
+            marketsToAvoid = arrList("marketsToAvoid"),
+            conclusion = json.optString("conclusion"),
+            languageCode = language.code,
+            generatedAtUtc = System.currentTimeMillis(),
+            modelUsed = modelUsed
+        )
+    }
+
+    suspend fun streamAssistantReply(
+        userQuestion: String,
+        history: List<Content>,
+        fixtures: List<FixtureSummary>,
+        topOpportunities: List<EvaluatedMarket>,
+        language: AppLanguage,
+        onDelta: (String) -> Unit
+    ): String {
+        val langName = when (language) {
+            AppLanguage.ENGLISH -> "English"
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani"
+        }
+        val fixtureContext = fixtures.take(15).joinToString("\n") { f ->
+            "- [${f.status.name}] ${f.leagueName}: ${f.homeTeam.name} vs ${f.awayTeam.name} " +
+                "(${f.homeScore?.toString() ?: "-"}-${f.awayScore?.toString() ?: "-"}) | Form H:${f.homeTeam.form ?: "?"} A:${f.awayTeam.form ?: "?"} | Odds H:${f.homeBookOdds?.let(::d2) ?: "N/A"} D:${f.drawBookOdds?.let(::d2) ?: "N/A"} A:${f.awayBookOdds?.let(::d2) ?: "N/A"}"
+        }.ifBlank { "No fixtures currently loaded in local cache." }
+
+        val oppsContext = topOpportunities.take(8).joinToString("\n") { o ->
+            "- ${o.homeTeam} vs ${o.awayTeam}: ${o.marketName} -> ${o.selectionLabel} | Prob=${pct(o.estimatedProbability)} | Fair=${d2(o.fairOdds)} | Book=${o.bookmakerOdds?.let(::d2) ?: "N/A"} | ValScore=${o.valueScore} | DataConf=${o.dataConfidence}"
+        }.ifBlank { "No qualifying top opportunities found yet." }
+
+        val fullPrompt = """
+Respond strictly in $langName. Ground your answer ONLY in the following real application data:
+
+CURRENT FIXTURES:
+$fixtureContext
+
+TOP RANKED OPPORTUNITIES:
+$oppsContext
+
+USER QUESTION: $userQuestion
+        """.trimIndent()
+
+        return runWithFallback(primaryChatModel, fallbackChatModel) { model, _ ->
+            val chat = model.startChat(history = history)
+            val sb = StringBuilder()
+            chat.sendMessageStream(fullPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    onDelta(sb.toString())
+                }
+            }
+            sb.toString()
+        }
+    }
+
+    private fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
+    private fun d2(v: Double): String = String.format(Locale.US, "%.2f", v)
+}
