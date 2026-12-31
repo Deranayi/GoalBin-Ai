@@ -971,9 +971,7 @@ private fun TrackBetActionRow(
             onClick = onTrack,
             modifier = Modifier.fillMaxWidth().testTag("track_bet_$tagSuffix")
         ) {
-            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(6.dp))
-            Text(s.trackBet)
+            Icon(Icons.Default.AddCircleOutline, contentDescription = s.trackBet, modifier = Modifier.size(20.dp))
         }
         else -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = ext.textMuted)
@@ -1002,13 +1000,16 @@ private fun TrackBetCompactAction(
             Text(s.removeBet, color = ext.danger, maxLines = 1)
         }
         isTracked && !canEdit -> StatusPill(s.betTracked, ext.positiveContainer, ext.positive)
-        canEdit -> Button(
+        canEdit -> IconButton(
             onClick = onTrack,
             modifier = Modifier.testTag("track_mkt_$tagSuffix")
         ) {
-            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.size(4.dp))
-            Text(s.trackBet, maxLines = 1)
+            Icon(
+                imageVector = Icons.Default.AddCircleOutline,
+                contentDescription = s.trackBet,
+                tint = ext.positive,
+                modifier = Modifier.size(24.dp)
+            )
         }
         else -> Icon(Icons.Default.Lock, contentDescription = s.evtLockedPreMatch, modifier = Modifier.size(16.dp), tint = ext.textMuted)
     }

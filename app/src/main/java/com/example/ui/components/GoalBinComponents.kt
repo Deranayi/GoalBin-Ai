@@ -922,186 +922,376 @@ fun FixtureRowCard(
 
         Spacer(Modifier.height(14.dp))
 
-        // Bottom 3-part analytics strip: AI Win bar | Glowing Sparkline | Draw coral bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
+        // Bottom analytics strip: strictly driven by real per-match odds, standings, form, or score
+        when {
+            !stats.hasRealData -> {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction = (stats.winPct / 100f).coerceIn(0.06f, 1f))
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(ext.positive)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = s.aiWinLabel,
+                        text = when (language) {
+                            AppLanguage.PERSIAN -> "آمار و ضرایب این بازی هنوز دریافت نشده"
+                            AppLanguage.SORANI -> "ئامار و ڕێژەی ئەم یارییە هێشتا نەهاتووە"
+                            AppLanguage.ENGLISH -> "Pre-match odds & form not yet available"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = ext.textMuted,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = "${LocalizedFormatter.formatInt(stats.winPct, language)}%",
-                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = fixture.sourceProvider,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = ext.positive.copy(alpha = 0.85f),
                         maxLines = 1
                     )
                 }
             }
+            else -> {
+                val animConfig = com.example.ui.theme.LocalAnimationConfig.current
+                val leftBarFraction by animateFloatAsState(
+                    targetValue = (stats.favWinPct / 100f).coerceIn(0.06f, 1f),
+                    animationSpec = if (animConfig.enabled) tween(animConfig.intensity.durationMs) else tween(0),
+                    label = "fixture_left_bar"
+                )
+                val rightBarFraction by animateFloatAsState(
+                    targetValue = (stats.drawPct / 100f).coerceIn(0.06f, 1f),
+                    animationSpec = if (animConfig.enabled) tween(animConfig.intensity.durationMs) else tween(0),
+                    label = "fixture_right_bar"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Left bar: favored team win % (or winner if finished)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction = leftBarFraction)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(stats.favColor)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stats.favLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                text = "${LocalizedFormatter.formatInt(stats.favWinPct, language)}%",
+                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
 
-            MomentumSparklineCanvas(
-                points = stats.sparkline,
-                lineColor = ext.positive,
-                modifier = Modifier
-                    .size(width = 62.dp, height = 28.dp)
-            )
+                    // Center real visual: form trajectory sparkline (when W/D/L exists) OR 1/X/2 mini bar chart
+                    if (stats.hasFormSeries) {
+                        MomentumSparklineCanvas(
+                            points = stats.formSparkline,
+                            lineColor = stats.favColor,
+                            modifier = Modifier.size(width = 62.dp, height = 30.dp)
+                        )
+                    } else {
+                        MiniOneXTwoBars(
+                            homePct = stats.homeWinPct,
+                            drawPct = stats.drawPct,
+                            awayPct = stats.awayWinPct,
+                            homeColor = ext.positive,
+                            drawColor = ext.warning,
+                            awayColor = ext.info,
+                            modifier = Modifier.size(width = 62.dp, height = 32.dp)
+                        )
+                    }
 
+                    // Right bar: draw %
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction = rightBarFraction)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(ext.danger)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = s.evtDraw,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${LocalizedFormatter.formatInt(stats.drawPct, language)}%",
+                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniOneXTwoBars(
+    homePct: Int,
+    drawPct: Int,
+    awayPct: Int,
+    homeColor: Color,
+    drawColor: Color,
+    awayColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val maxP = maxOf(homePct, drawPct, awayPct, 1).toFloat()
+    val bars = listOf(
+        Triple("1", (homePct / maxP).coerceIn(0.12f, 1f), homeColor),
+        Triple("X", (drawPct / maxP).coerceIn(0.12f, 1f), drawColor),
+        Triple("2", (awayPct / maxP).coerceIn(0.12f, 1f), awayColor)
+    )
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        bars.forEach { (label, ratio, color) ->
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .size(width = 12.dp, height = 20.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.BottomCenter
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(fraction = (stats.drawPct / 100f).coerceIn(0.06f, 1f))
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(ext.danger)
+                            .fillMaxWidth()
+                            .height((20f * ratio).dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(color)
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = s.evtDraw,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${LocalizedFormatter.formatInt(stats.drawPct, language)}%",
-                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = androidx.compose.ui.unit.TextUnit(8.5f, androidx.compose.ui.unit.TextUnitType.Sp)
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
         }
     }
 }
 
 private data class FixtureStripMetrics(
-    val winPct: Int,
+    val hasRealData: Boolean,
+    val homeWinPct: Int,
     val drawPct: Int,
-    val sparkline: List<Float>
+    val awayWinPct: Int,
+    val favWinPct: Int,
+    val favLabel: String,
+    val favColor: Color,
+    val hasFormSeries: Boolean,
+    val formSparkline: List<Float>
 )
 
+@Composable
 private fun rememberFixtureStripMetrics(fixture: FixtureSummary): FixtureStripMetrics {
-    val hasOdds = fixture.homeBookOdds != null && fixture.awayBookOdds != null &&
-        fixture.homeBookOdds > 1.0 && fixture.awayBookOdds > 1.0
+    val ext = GoalBinThemeDefaults.colors
+    val s = LocalAppStrings.current
 
-    val winProb: Double
-    val drawProb: Double
-    if (hasOdds) {
-        val ph = 1.0 / fixture.homeBookOdds!!
-        val pa = 1.0 / fixture.awayBookOdds!!
-        val pd = fixture.drawBookOdds?.takeIf { it > 1.0 }?.let { 1.0 / it } ?: 0.24
-        val sum = (ph + pa + pd).coerceAtLeast(0.01)
-        winProb = (maxOf(ph, pa) / sum).coerceIn(0.15, 0.94)
-        drawProb = (pd / sum).coerceIn(0.05, 0.65)
-    } else {
-        val homeStrength = formScore(fixture.homeTeam.form) + 0.08
-        val awayStrength = formScore(fixture.awayTeam.form)
-        val scoreEdge = ((fixture.homeScore ?: 0) - (fixture.awayScore ?: 0)) * 0.14
-        val rawFav = (0.50 + (homeStrength - awayStrength) * 0.35 + scoreEdge).coerceIn(0.32, 0.88)
-        val isDrawScore = fixture.homeScore != null && fixture.homeScore == fixture.awayScore &&
-            (fixture.status == MatchStatus.LIVE || fixture.status == MatchStatus.HALFTIME)
-        winProb = rawFav
-        drawProb = if (isDrawScore) (1.0 - rawFav).coerceIn(0.12, 0.42) else (1.0 - rawFav).coerceIn(0.08, 0.36) * 0.65
-    }
+    return remember(
+        fixture.id,
+        fixture.status,
+        fixture.homeScore,
+        fixture.awayScore,
+        fixture.homeBookOdds,
+        fixture.drawBookOdds,
+        fixture.awayBookOdds,
+        fixture.homeTeam.form,
+        fixture.awayTeam.form,
+        fixture.homeTeam.played,
+        fixture.homeTeam.points,
+        fixture.homeTeam.goalsFor,
+        fixture.homeTeam.goalsAgainst,
+        fixture.awayTeam.played,
+        fixture.awayTeam.points,
+        fixture.awayTeam.goalsFor,
+        fixture.awayTeam.goalsAgainst,
+        s.evtDraw,
+        s.aiWinLabel
+    ) {
+        val hasOdds = fixture.homeBookOdds != null && fixture.awayBookOdds != null &&
+            fixture.homeBookOdds > 1.0 && fixture.awayBookOdds > 1.0
+        val hasStandings = (fixture.homeTeam.played ?: 0) > 0 || (fixture.awayTeam.played ?: 0) > 0 ||
+            fixture.homeTeam.points != null || fixture.awayTeam.points != null ||
+            fixture.homeTeam.goalsFor != null || fixture.awayTeam.goalsFor != null
+        val homeChars = fixture.homeTeam.form?.uppercase()?.filter { it == 'W' || it == 'D' || it == 'L' }.orEmpty()
+        val awayChars = fixture.awayTeam.form?.uppercase()?.filter { it == 'W' || it == 'D' || it == 'L' }.orEmpty()
+        val hasForm = homeChars.length >= 2 || awayChars.length >= 2
+        val hasScore = fixture.homeScore != null && fixture.awayScore != null &&
+            (fixture.status == MatchStatus.LIVE || fixture.status == MatchStatus.HALFTIME || fixture.status == MatchStatus.FINISHED)
 
-    val homeChars = fixture.homeTeam.form?.uppercase()?.filter { it == 'W' || it == 'D' || it == 'L' }.orEmpty()
-    val awayChars = fixture.awayTeam.form?.uppercase()?.filter { it == 'W' || it == 'D' || it == 'L' }.orEmpty()
-    val seed = kotlin.math.abs(fixture.id.hashCode())
-    val spark = if (homeChars.length >= 3) {
-        val base = homeChars.takeLast(5).map { ch ->
-            when (ch) {
-                'W' -> 0.78f
-                'D' -> 0.46f
-                else -> 0.22f
+        val hasRealData = hasOdds || hasStandings || hasForm || hasScore
+        if (!hasRealData) {
+            return@remember FixtureStripMetrics(
+                hasRealData = false,
+                homeWinPct = 0,
+                drawPct = 0,
+                awayWinPct = 0,
+                favWinPct = 0,
+                favLabel = "",
+                favColor = ext.positive,
+                hasFormSeries = false,
+                formSparkline = emptyList()
+            )
+        }
+
+        // True Dixon-Coles bivariate score matrix + Elo + standings + optional real odds blend
+        val (lh, la) = com.example.domain.analytics.StatisticalEngine.estimateExpectedGoals(fixture)
+        val matrix = com.example.domain.analytics.StatisticalEngine.buildScoreMatrix(lh, la, maxGoals = 6)
+        var pHome = 0.0
+        var pDraw = 0.0
+        var pAway = 0.0
+        for (h in matrix.indices) {
+            for (a in matrix[h].indices) {
+                val p = matrix[h][a]
+                when {
+                    h > a -> pHome += p
+                    h == a -> pDraw += p
+                    else -> pAway += p
+                }
             }
-        }.toMutableList()
-        val tail = ((seed % 14) / 100f)
-        base.add((winProb.toFloat() * 0.85f + tail).coerceIn(0.25f, 0.98f))
-        base
-    } else if (awayChars.length >= 3) {
-        awayChars.takeLast(5).map { ch ->
-            when (ch) {
-                'W' -> 0.30f
-                'D' -> 0.50f
-                else -> 0.82f
+        }
+
+        // If real bookmaker odds exist, blend smoothly with overround-removed market probs
+        if (hasOdds) {
+            val oddsList = listOfNotNull(
+                fixture.homeBookOdds,
+                fixture.drawBookOdds ?: (1.0 / pDraw.coerceIn(0.12, 0.45)),
+                fixture.awayBookOdds
+            )
+            val fair = com.example.domain.analytics.StatisticalEngine.removeOverround(oddsList)
+            if (fair.size == 3) {
+                pHome = pHome * 0.35 + fair[0] * 0.65
+                pDraw = pDraw * 0.35 + fair[1] * 0.65
+                pAway = pAway * 0.35 + fair[2] * 0.65
             }
-        } + listOf(winProb.toFloat().coerceIn(0.25f, 0.96f))
-    } else {
-        // Deterministic wave shaped cleanly from real score & edge
-        val p = winProb.toFloat()
-        val w1 = ((seed % 18) - 9) / 100f
-        val w2 = (((seed / 7) % 16) - 8) / 100f
-        listOf(
-            (0.22f + w1 * 0.4f).coerceIn(0.10f, 0.48f),
-            (0.42f + w2 * 0.6f).coerceIn(0.24f, 0.68f),
-            (0.32f - w1 * 0.5f).coerceIn(0.18f, 0.58f),
-            (0.62f + w2 * 0.5f).coerceIn(0.38f, 0.82f),
-            (0.50f + w1 * 0.4f).coerceIn(0.32f, 0.74f),
-            (p * 0.95f + 0.08f).coerceIn(0.45f, 0.98f)
+        }
+
+        // Adjust cleanly for real live or finished score
+        if (hasScore) {
+            val diff = (fixture.homeScore ?: 0) - (fixture.awayScore ?: 0)
+            if (fixture.status == MatchStatus.FINISHED) {
+                when {
+                    diff > 0 -> { pHome = 1.0; pDraw = 0.0; pAway = 0.0 }
+                    diff < 0 -> { pHome = 0.0; pDraw = 0.0; pAway = 1.0 }
+                    else -> { pHome = 0.0; pDraw = 1.0; pAway = 0.0 }
+                }
+            } else {
+                // Live / HT: shift probability toward leading team proportional to goal margin
+                val boost = (diff * 0.24).coerceIn(-0.48, 0.48)
+                pHome = (pHome + boost).coerceIn(0.03, 0.94)
+                pAway = (pAway - boost).coerceIn(0.03, 0.94)
+                pDraw = if (diff == 0) {
+                    (pDraw * 1.28).coerceIn(0.14, 0.56)
+                } else {
+                    (pDraw * (0.72 - kotlin.math.abs(diff) * 0.14)).coerceIn(0.04, 0.34)
+                }
+            }
+        }
+
+        val total = (pHome + pDraw + pAway).coerceAtLeast(0.001)
+        val homePct = ((pHome / total) * 100.0).toInt().coerceIn(0, 100)
+        val drawPct = ((pDraw / total) * 100.0).toInt().coerceIn(0, 100)
+        val awayPct = (100 - homePct - drawPct).coerceIn(0, 100)
+
+        val homeCode = fixture.homeTeam.shortName.ifBlank { fixture.homeTeam.name.take(3).uppercase() }
+        val awayCode = fixture.awayTeam.shortName.ifBlank { fixture.awayTeam.name.take(3).uppercase() }
+
+        val (favPct, favLabel, favColor) = when {
+            homePct >= awayPct && homePct >= drawPct -> Triple(homePct, homeCode, ext.positive)
+            awayPct > homePct && awayPct >= drawPct -> Triple(awayPct, awayCode, ext.info)
+            else -> Triple(maxOf(homePct, awayPct), if (homePct >= awayPct) homeCode else awayCode, ext.warning)
+        }
+
+        // Only use sparkline when REAL W/D/L match form exists — never fake a wave!
+        val formSeries = if (hasForm) {
+            val baseChars = if (homeChars.length >= awayChars.length) homeChars.takeLast(5) else awayChars.takeLast(5)
+            val flipForAway = awayChars.length > homeChars.length
+            baseChars.map { ch ->
+                val v = when (ch) {
+                    'W' -> 0.86f
+                    'D' -> 0.48f
+                    else -> 0.16f
+                }
+                if (flipForAway) 1f - v else v
+            } + listOf((homePct / 100f).coerceIn(0.08f, 0.96f))
+        } else {
+            emptyList()
+        }
+
+        FixtureStripMetrics(
+            hasRealData = true,
+            homeWinPct = homePct,
+            drawPct = drawPct,
+            awayWinPct = awayPct,
+            favWinPct = favPct,
+            favLabel = favLabel,
+            favColor = favColor,
+            hasFormSeries = formSeries.size >= 3,
+            formSparkline = formSeries
         )
     }
-
-    return FixtureStripMetrics(
-        winPct = (winProb * 100).toInt().coerceIn(8, 95),
-        drawPct = (drawProb * 100).toInt().coerceIn(5, 65),
-        sparkline = spark
-    )
-}
-
-private fun formScore(form: String?): Double {
-    val chars = form?.uppercase()?.filter { it == 'W' || it == 'D' || it == 'L' }.orEmpty()
-    if (chars.isEmpty()) return 0.5
-    val pts = chars.sumOf { ch ->
-        when (ch) {
-            'W' -> 3.0
-            'D' -> 1.0
-            else -> 0.0
-        }
-    }
-    return pts / (chars.length * 3.0)
 }
 

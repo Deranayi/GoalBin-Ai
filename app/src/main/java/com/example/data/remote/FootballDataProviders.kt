@@ -150,9 +150,9 @@ class FootballApiManager(
     private val theSportsDbLeagueMap = linkedMapOf(
         "irn.1" to "4742", // Persian Gulf Pro League (Iran)
         "ksa.1" to "4668", // Saudi Pro League
-        "irq.1" to "4865", // Iraq Stars League
+        "irq.1" to "5056", // Iraq Stars League / Iraqi Premier League
         "uae.1" to "4678", // UAE Pro League
-        "egy.1" to "4755", // Egyptian Premier League
+        "egy.1" to "4829", // Egyptian Premier League
         "eng.1" to "4328",
         "esp.1" to "4335",
         "ita.1" to "4332",
