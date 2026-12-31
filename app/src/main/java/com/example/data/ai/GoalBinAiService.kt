@@ -27,6 +27,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "GoalBinAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
@@ -92,21 +93,42 @@ class GoalBinAiService {
         }
     }
 
-    private val systemPrompt = content {
+    private fun languageInstruction(language: AppLanguage): String = when (language) {
+        AppLanguage.ENGLISH ->
+            "MANDATORY OUTPUT LANGUAGE: ENGLISH ONLY (Latin script). " +
+                "Every single sentence, title, market name, selection, bullet point, and recommendation MUST be written 100% in natural English. Never switch to Persian or Kurdish."
+        AppLanguage.PERSIAN ->
+            "MANDATORY OUTPUT LANGUAGE: PERSIAN / FARSI ONLY (زبان فارسی، الفبای فارسی). " +
+                "Every single prose value, title, summary, tactical analysis, recommendation, bullet point, market name, selection, and reasoning MUST be written 100% in natural, fluent Persian (Farsi) using Persian script. " +
+                "NEVER output English sentences. Only preserve team/player names, numbers, percentages, decimal odds, standard acronyms (xG, BTTS, 1X2, DNB, EV, FT, HT), and enum codes (LOW, MEDIUM, HIGH for riskLevel)."
+        AppLanguage.SORANI ->
+            "MANDATORY OUTPUT LANGUAGE: KURDISH SORANI ONLY (زمانی کوردی سۆرانی، ئەلفوبێی عەرەبی سۆرانی). " +
+                "Every single prose value, title, summary, tactical analysis, recommendation, bullet point, market name, selection, and reasoning MUST be written 100% in natural, fluent Central Kurdish (Sorani) using standard Sorani Arabic script (ە، ێ، ۆ، ڕ، ڵ، ڤ، گ، چ، پ، ژ). " +
+                "NEVER output English sentences or Persian instead of Sorani. Only preserve team/player names, numbers, percentages, decimal odds, standard acronyms (xG, BTTS, 1X2, DNB, EV, FT, HT), and enum codes (LOW, MEDIUM, HIGH for riskLevel)."
+    }
+
+    private fun languageLabel(language: AppLanguage): String = when (language) {
+        AppLanguage.ENGLISH -> "English (Latin script)"
+        AppLanguage.PERSIAN -> "Persian / Farsi (فارسی — Persian script ONLY)"
+        AppLanguage.SORANI -> "Kurdish Sorani (کوردی سۆرانی — standard Sorani Arabic script ONLY)"
+    }
+
+    private fun systemPromptFor(language: AppLanguage): Content = content {
         text(
             "You are GoalBin AI, an institutional football analytics and quantitative sports intelligence assistant. " +
+                languageInstruction(language) + " " +
                 "STRICT RULES: " +
                 "1. NEVER invent numerical probabilities, bookmaker odds, injuries, lineups, or match events. " +
                 "2. ONLY interpret and explain the exact verified match data and statistical model outputs provided to you. " +
                 "3. Always distinguish Prediction Confidence from Data Confidence. " +
                 "4. Never promise guaranteed wins or risk-free returns. Recommend NO BET when evidence is weak. " +
-                "5. Write your ENTIRE response strictly in the user's requested language (English, Persian/Farsi, or Kurdish Sorani). Do not mix languages."
+                "5. NEVER mix languages in your response."
         )
     }
 
     private val translatorSystemPrompt = content {
         text(
-            "You are a professional, faithful sports analytics translator. " +
+            "You are a professional, faithful sports journalism and football analytics translator. " +
                 "Your ONLY job is to translate every piece of provided text accurately and naturally into the EXACT requested target language. " +
                 "STRICT RULES: " +
                 "1. Translate ALL prose, headings, bullet points, and recommendations into the target language script (Persian/Arabic script for Persian and Kurdish Sorani; Latin script for English). " +
@@ -116,36 +138,41 @@ class GoalBinAiService {
         )
     }
 
-    private val primaryReportModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL_NAME,
-            generationConfig = reportConfig(ThinkingLevel.LOW),
-            systemInstruction = systemPrompt
-        )
+    private val reportModels = ConcurrentHashMap<String, GenerativeModel>()
+    private val fifteenMarketModels = ConcurrentHashMap<String, GenerativeModel>()
+    private val chatModels = ConcurrentHashMap<String, GenerativeModel>()
+
+    private fun reportModel(language: AppLanguage, fallback: Boolean): GenerativeModel {
+        val key = "${language.code}_$fallback"
+        return reportModels.getOrPut(key) {
+            Firebase.ai.generativeModel(
+                modelName = if (fallback) FALLBACK_MODEL_NAME else PRIMARY_MODEL_NAME,
+                generationConfig = reportConfig(if (fallback) ThinkingLevel.MINIMAL else ThinkingLevel.LOW),
+                systemInstruction = systemPromptFor(language)
+            )
+        }
     }
 
-    private val fallbackReportModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL_NAME,
-            generationConfig = reportConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = systemPrompt
-        )
+    private fun chatModel(language: AppLanguage, fallback: Boolean): GenerativeModel {
+        val key = "${language.code}_$fallback"
+        return chatModels.getOrPut(key) {
+            Firebase.ai.generativeModel(
+                modelName = if (fallback) FALLBACK_MODEL_NAME else PRIMARY_MODEL_NAME,
+                generationConfig = chatConfig(if (fallback) ThinkingLevel.MINIMAL else ThinkingLevel.LOW),
+                systemInstruction = systemPromptFor(language)
+            )
+        }
     }
 
-    private val primaryChatModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL_NAME,
-            generationConfig = chatConfig(ThinkingLevel.LOW),
-            systemInstruction = systemPrompt
-        )
-    }
-
-    private val fallbackChatModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL_NAME,
-            generationConfig = chatConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = systemPrompt
-        )
+    private fun fifteenMarketModel(language: AppLanguage, fallback: Boolean): GenerativeModel {
+        val key = "${language.code}_$fallback"
+        return fifteenMarketModels.getOrPut(key) {
+            Firebase.ai.generativeModel(
+                modelName = if (fallback) FALLBACK_MODEL_NAME else PRIMARY_MODEL_NAME,
+                generationConfig = fifteenMarketConfig(if (fallback) ThinkingLevel.MINIMAL else ThinkingLevel.LOW),
+                systemInstruction = systemPromptFor(language)
+            )
+        }
     }
 
     private val primaryReportTranslatorModel: GenerativeModel by lazy {
@@ -182,17 +209,17 @@ class GoalBinAiService {
 
     private val fifteenMarketSchema = Schema.obj(
         properties = mapOf(
-            "overview" to Schema.string(description = "Brief tactical overview of the match grounded in provided data"),
+            "overview" to Schema.string(description = "Brief tactical overview of the match grounded in provided data, strictly in the locked system language"),
             "markets" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "marketName" to Schema.string(description = "Market category e.g. 1X2 Result, Double Chance, Draw No Bet, BTTS, Over/Under 1.5, Over/Under 2.5, Over/Under 3.5, Home Team Goals, Away Team Goals, First Half Result, First Half Goals, Correct Score, Total Corners, Total Cards, Asian Handicap"),
-                        "selection" to Schema.string(description = "Recommended analytical selection"),
+                        "marketName" to Schema.string(description = "Market category strictly in the locked system language"),
+                        "selection" to Schema.string(description = "Recommended analytical selection strictly in the locked system language"),
                         "modelProbPercent" to Schema.double(description = "Model probability from 0 to 100 based strictly on stats"),
                         "fairOdds" to Schema.double(description = "Fair decimal odds = 100 / modelProbPercent"),
                         "confidence" to Schema.integer(description = "Confidence score 1 to 100"),
                         "riskLevel" to Schema.string(description = "LOW, MEDIUM, or HIGH"),
-                        "reasoning" to Schema.string(description = "Concise stat-grounded rationale in target language")
+                        "reasoning" to Schema.string(description = "Concise stat-grounded rationale strictly in the locked system language")
                     )
                 ),
                 description = "Exactly 15 distinct football betting markets"
@@ -207,22 +234,6 @@ class GoalBinAiService {
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
-    }
-
-    private val primary15MarketModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL_NAME,
-            generationConfig = fifteenMarketConfig(ThinkingLevel.LOW),
-            systemInstruction = systemPrompt
-        )
-    }
-
-    private val fallback15MarketModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL_NAME,
-            generationConfig = fifteenMarketConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = systemPrompt
-        )
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
@@ -258,11 +269,7 @@ class GoalBinAiService {
         analysis: MatchAnalysis,
         language: AppLanguage
     ): AiReportOutput {
-        val langName = when (language) {
-            AppLanguage.ENGLISH -> "English"
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
-        }
+        val langName = languageLabel(language)
         val f = analysis.fixture
         val topMarkets = analysis.markets.take(8).joinToString("\n") { m ->
             val evStr = m.expectedValue?.let { String.format(Locale.US, "%+.1f%%", it * 100) } ?: "N/A (no book odds)"
@@ -274,6 +281,7 @@ class GoalBinAiService {
         val coverageStr = if (analysis.dataCoverageNotes.isEmpty()) "All core inputs present." else analysis.dataCoverageNotes.joinToString("; ")
 
         val prompt = """
+OUTPUT LANGUAGE: $langName
 Generate a complete, structured pre-match intelligence report strictly in $langName.
 
 FIXTURE: ${f.homeTeam.name} vs ${f.awayTeam.name}
@@ -305,9 +313,13 @@ MISSING DATA / COVERAGE NOTES:
 $coverageStr
 
 Do NOT invent any missing facts or odds. Write every JSON field strictly in $langName.
+OUTPUT LANGUAGE: $langName
         """.trimIndent()
 
-        val (rawJson, modelUsed) = runWithFallback(primaryReportModel, fallbackReportModel) { model, modelName ->
+        val (rawJson, modelUsed) = runWithFallback(
+            reportModel(language, fallback = false),
+            reportModel(language, fallback = true)
+        ) { model, modelName ->
             val sb = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 sb.append(chunk.text.orEmpty())
@@ -346,17 +358,14 @@ Do NOT invent any missing facts or odds. Write every JSON field strictly in $lan
         analysis: MatchAnalysis,
         language: AppLanguage
     ): AiFifteenMarketOutput {
-        val langName = when (language) {
-            AppLanguage.ENGLISH -> "English"
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
-        }
+        val langName = languageLabel(language)
         val f = analysis.fixture
         val evaluatedSummary = analysis.markets.take(15).joinToString("\n") { m ->
             "- ${m.marketName}: ${m.selectionLabel} | ModelProb=${pct(m.estimatedProbability)} | FairOdds=${d2(m.fairOdds)} | BookOdds=${m.bookmakerOdds?.let(::d2) ?: "N/A"} | Conf=${m.predictionConfidence}/100"
         }
 
         val prompt = """
+OUTPUT LANGUAGE: $langName
 Generate a structured 15-market football prediction breakdown strictly in $langName.
 Return EXACTLY 15 distinct markets covering:
 1. 1X2 Result
@@ -391,9 +400,13 @@ QUANT MODEL MARKETS:
 $evaluatedSummary
 
 Write overview, marketName, selection, and reasoning strictly in $langName. Keep riskLevel as LOW, MEDIUM, or HIGH.
+OUTPUT LANGUAGE: $langName
         """.trimIndent()
 
-        val (rawJson, modelUsed) = runWithFallback(primary15MarketModel, fallback15MarketModel) { model, modelName ->
+        val (rawJson, modelUsed) = runWithFallback(
+            fifteenMarketModel(language, fallback = false),
+            fifteenMarketModel(language, fallback = true)
+        ) { model, modelName ->
             val sb = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 sb.append(chunk.text.orEmpty())
@@ -446,11 +459,7 @@ Write overview, marketName, selection, and reasoning strictly in $langName. Keep
         language: AppLanguage,
         onDelta: (String) -> Unit
     ): String {
-        val langName = when (language) {
-            AppLanguage.ENGLISH -> "English"
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani"
-        }
+        val langName = languageLabel(language)
         val fixtureContext = fixtures.take(15).joinToString("\n") { f ->
             "- [${f.status.name}] ${f.leagueName}: ${f.homeTeam.name} vs ${f.awayTeam.name} " +
                 "(${f.homeScore?.toString() ?: "-"}-${f.awayScore?.toString() ?: "-"}) | Form H:${f.homeTeam.form ?: "?"} A:${f.awayTeam.form ?: "?"} | Odds H:${f.homeBookOdds?.let(::d2) ?: "N/A"} D:${f.drawBookOdds?.let(::d2) ?: "N/A"} A:${f.awayBookOdds?.let(::d2) ?: "N/A"}"
@@ -461,6 +470,7 @@ Write overview, marketName, selection, and reasoning strictly in $langName. Keep
         }.ifBlank { "No qualifying top opportunities found yet." }
 
         val fullPrompt = """
+OUTPUT LANGUAGE: $langName
 Respond strictly in $langName. Ground your answer ONLY in the following real application data:
 
 CURRENT FIXTURES:
@@ -470,9 +480,13 @@ TOP RANKED OPPORTUNITIES:
 $oppsContext
 
 USER QUESTION: $userQuestion
+OUTPUT LANGUAGE: $langName
         """.trimIndent()
 
-        return runWithFallback(primaryChatModel, fallbackChatModel) { model, _ ->
+        return runWithFallback(
+            chatModel(language, fallback = false),
+            chatModel(language, fallback = true)
+        ) { model, _ ->
             val chat = model.startChat(history = history)
             val sb = StringBuilder()
             chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -888,17 +902,14 @@ OUTPUT LANGUAGE: $langName
         riskyOptions: List<EvaluatedMarket>,
         language: AppLanguage
     ): String {
-        val langName = when (language) {
-            AppLanguage.ENGLISH -> "English"
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
-        }
+        val langName = languageLabel(language)
         val f = analysis.fixture
         fun fmtTier(list: List<EvaluatedMarket>) = list.take(3).joinToString("; ") {
             "${it.marketName}: ${it.selectionLabel} (${pct(it.estimatedProbability)}, fair ${d2(it.fairOdds)})"
         }.ifBlank { "None" }
 
         val prompt = """
+OUTPUT LANGUAGE: $langName
 Write a concise, practical matchup verdict (max 5 short sentences) strictly in $langName for comparing these two football teams.
 Explain the safest option, the balanced normal option, and the slightly risky higher-odds option, noting data limits clearly without guaranteeing wins.
 
@@ -910,9 +921,13 @@ Data Confidence: ${analysis.dataConfidence}/100 | Prediction Confidence: ${analy
 SAFE options: ${fmtTier(safeOptions)}
 NORMAL options: ${fmtTier(normalOptions)}
 SLIGHTLY RISKY options: ${fmtTier(riskyOptions)}
+OUTPUT LANGUAGE: $langName
         """.trimIndent()
 
-        return runWithFallback(primaryChatModel, fallbackChatModel) { model, _ ->
+        return runWithFallback(
+            chatModel(language, fallback = false),
+            chatModel(language, fallback = true)
+        ) { model, _ ->
             val sb = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 sb.append(chunk.text.orEmpty())

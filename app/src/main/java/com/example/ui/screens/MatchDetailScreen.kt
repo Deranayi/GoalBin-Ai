@@ -683,41 +683,14 @@ fun MatchDetailScreen(
                         }
                         is AiReportUiState.Success -> {
                             val r = aiReportState.report
-                            val needsTranslation = r.languageCode != language.code
                             item {
                                 GoalBinCard {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            StatusPill(r.modelUsed, ext.modelContainer, ext.modelAccent)
-                                            if (isTranslatingReport) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(16.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = ext.info
-                                                )
-                                                StatusPill(s.extras.translatingReportNotice, ext.infoContainer, ext.info)
-                                            }
-                                        }
-                                        if (!isTranslatingReport) {
-                                            OutlinedButton(
-                                                onClick = onTranslateAiReport,
-                                                border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
-                                                modifier = Modifier
-                                                    .testTag("translate_ai_report_btn")
-                                            ) {
-                                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.modelAccent)
-                                                Spacer(Modifier.size(4.dp))
-                                                Text(s.extras.aiTranslateReportBtn, style = MaterialTheme.typography.labelMedium, color = ext.modelAccent)
-                                            }
-                                        }
+                                        StatusPill(r.modelUsed, ext.modelContainer, ext.modelAccent)
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Text(r.recommendation, style = MaterialTheme.typography.titleMedium, color = ext.positive)
@@ -797,41 +770,15 @@ fun MatchDetailScreen(
                         }
                         is FifteenMarketUiState.Success -> {
                             val out = fifteenMarketState.output
-                            val needs15Trans = out.languageCode != language.code
                             if (out.overview.isNotBlank() || out.markets.isNotEmpty()) {
                                 item {
                                     GoalBinCard {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                StatusPill(out.modelUsed, ext.modelContainer, ext.modelAccent)
-                                                if (isTranslatingReport) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(16.dp),
-                                                        strokeWidth = 2.dp,
-                                                        color = ext.info
-                                                    )
-                                                    StatusPill(s.extras.translatingReportNotice, ext.infoContainer, ext.info)
-                                                }
-                                            }
-                                            if (!isTranslatingReport) {
-                                                OutlinedButton(
-                                                    onClick = onTranslate15Markets,
-                                                    border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
-                                                    modifier = Modifier.testTag("translate_15_markets_btn")
-                                                ) {
-                                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.modelAccent)
-                                                    Spacer(Modifier.size(4.dp))
-                                                    Text(s.extras.aiTranslateReportBtn, style = MaterialTheme.typography.labelMedium, color = ext.modelAccent)
-                                                }
-                                            }
+                                            StatusPill(out.modelUsed, ext.modelContainer, ext.modelAccent)
                                         }
                                         if (out.overview.isNotBlank()) {
                                             Spacer(Modifier.height(6.dp))

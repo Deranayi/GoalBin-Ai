@@ -150,7 +150,12 @@ class GoalBinRepository(
     fun getProviderHealth(): List<ProviderHealth> = apiManager.getProviderHealthList()
 
     val supportedStandingsLeagues get() = apiManager.supportedLeagues.filter {
-        it.slug !in setOf("uefa.champions", "uefa.europa", "uefa.europa.conf", "conmebol.libertadores")
+        it.slug !in setOf(
+            "uefa.champions", "uefa.europa", "uefa.europa.conf",
+            "afc.champions", "caf.champions", "caf.confed",
+            "conmebol.libertadores", "conmebol.sudamericana", "concacaf.champions",
+            "eng.fa", "esp.copa_del_rey", "ita.coppa_italia", "ger.dfb_pokal", "fra.coupe_de_france"
+        )
     }
 
     suspend fun getLeagueStandings(leagueSlug: String, forceRefresh: Boolean = false) =

@@ -796,25 +796,6 @@ private fun SlipPreviewCard(
         if (slip.isNoBet) {
             StatusPill(s.noBetTitle, ext.warningContainer, ext.warning)
         } else {
-            val leadSel = slip.selections.firstOrNull()
-            if (leadSel != null) {
-                val (hLogo, aLogo) = findTeamLogos(fixtures, leadSel.fixtureId, leadSel.homeTeam, leadSel.awayTeam)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TeamLogoPair(leadSel.homeTeam, hLogo, leadSel.awayTeam, aLogo, sizeDp = 18)
-                    Text(
-                        text = "${leadSel.homeTeam} - ${leadSel.awayTeam}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-            }
             Text(
                 text = "@ ${slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—"}",
                 style = MaterialTheme.typography.titleLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),

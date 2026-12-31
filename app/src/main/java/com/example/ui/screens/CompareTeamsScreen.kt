@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -707,56 +706,11 @@ fun CompareTeamsScreen(
                 // Optional Gemini AI Matchup Verdict
                 item {
                     GoalBinCard(accentBorderColor = ext.modelAccent.copy(alpha = 0.35f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = s.extras.compareAiInsightTitle,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (compareResult.aiVerdict != null) {
-                                OutlinedButton(
-                                    onClick = onTranslateAiVerdict,
-                                    enabled = !compareResult.isTranslatingVerdict && !compareResult.isGeneratingVerdict,
-                                    border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("compare_translate_verdict_btn")
-                                ) {
-                                    if (compareResult.isTranslatingVerdict) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = ext.modelAccent
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = s.extras.translateVerdictBtn,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = ext.modelAccent
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Default.Translate,
-                                            contentDescription = s.extras.translateVerdictBtn,
-                                            tint = ext.modelAccent,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = s.extras.translateVerdictBtn,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = ext.modelAccent
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Text(
+                            text = s.extras.compareAiInsightTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = onGenerateAiVerdict,

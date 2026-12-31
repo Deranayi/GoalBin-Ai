@@ -475,17 +475,13 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             val initialQuick = MarketScanner.analyzeFixture(fixture)
             _selectedAnalysis.value = initialQuick
 
-            // Check cached AI report in active language; if absent, auto-translate any cached report for this fixture
+            // Check cached AI report in the active selected language only; otherwise let Gemini generate fresh in that language
             val lang = settingsFlow.value.language
             val exactCached = repository.getCachedAiReport(fixture.id, lang.code)
             if (exactCached != null) {
                 _aiReportState.value = AiReportUiState.Success(exactCached)
             } else {
-                val otherLangReport = repository.getAnyCachedAiReport(fixture.id)
-                if (otherLangReport != null) {
-                    _aiReportState.value = AiReportUiState.Success(otherLangReport)
-                    translateReportInto(fixture, otherLangReport, lang)
-                }
+                _aiReportState.value = AiReportUiState.Idle
             }
 
             // Enrich with real live detail/stats/lineups/events (no auto-locking to Reports)
@@ -1182,19 +1178,20 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
                 if (cached != null) {
                     _aiReportState.value = AiReportUiState.Success(cached)
                 } else {
-                    val prevReport = (_aiReportState.value as? AiReportUiState.Success)?.report
-                        ?: repository.getAnyCachedAiReport(current.fixture.id)
-                    if (prevReport != null) {
-                        _aiReportState.value = AiReportUiState.Success(prevReport)
-                        translateReportInto(current.fixture, prevReport, language)
-                    } else {
-                        _aiReportState.value = AiReportUiState.Idle
-                    }
+                    _aiReportState.value = AiReportUiState.Idle
                 }
                 val current15 = (_fifteenMarketState.value as? FifteenMarketUiState.Success)?.output
                 if (current15 != null && current15.languageCode != language.code) {
-                    translateCurrent15Markets()
+                    _fifteenMarketState.value = FifteenMarketUiState.Idle
                 }
+            }
+            val currentCompare = _compareResult.value
+            if (currentCompare != null && currentCompare.aiVerdictLanguageCode != null && currentCompare.aiVerdictLanguageCode != language.code) {
+                _compareResult.value = currentCompare.copy(
+                    aiVerdict = null,
+                    aiVerdictLanguageCode = null,
+                    verdictError = null
+                )
             }
             if (activeCloudUid != null) {
                 cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(language = language))
