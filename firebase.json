@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-goalbina-772b14a1-9111-4312-bca2-3e8ac4f1d29c",
+      "database": "ai-studio-android-goalbina-0a34fd73-d56e-44b5-91ec-527531b97d5a",
       "rules": "firestore.rules"
     }
   ],

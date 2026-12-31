@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure Firebase App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
-        configureAppCheck(this)
+        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
         setContent {
