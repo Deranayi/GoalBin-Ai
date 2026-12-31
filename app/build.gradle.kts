@@ -28,7 +28,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // Keep existing signing configurations.
     signingConfigs {
         create("release") {
             val keystorePath =
@@ -89,24 +88,19 @@ android {
     }
 }
 
-// Secrets Gradle Plugin
 secrets {
     propertiesFileName = ".env"
     defaultPropertiesFileName = ".env.example"
     ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-// Google Services
 googleServices {
     missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
 }
 
 dependencies {
 
-    // Compose BOM
     implementation(platform(libs.androidx.compose.bom))
-
-    // Firebase BOM
     implementation(platform(libs.firebase.bom))
 
     // AndroidX Activity
@@ -151,16 +145,14 @@ dependencies {
     // Moshi
     implementation(libs.moshi.kotlin)
 
-    // Firebase AI Logic
+    // Firebase
     implementation(libs.firebase.ai)
-
-    // Firebase Services
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
 
     // Firebase App Check
     implementation(libs.firebase.appcheck.playintegrity)
-    debugImplementation(libs.firebase.appcheck.debug)
+    implementation(libs.firebase.appcheck.debug)
 
     // Google Sign-In
     implementation(libs.androidx.credentials)
