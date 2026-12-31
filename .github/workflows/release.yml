@@ -14,10 +14,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify Firebase Configuration
+      - name: Verify or Restore Firebase Configuration
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json! Push it to this repository before building Release."
+          if [ -f app/google-services.json ]; then
+            echo "Found app/google-services.json in repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "RESTORED_GS_JSON=true" >> "$GITHUB_ENV"
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "RESTORED_GS_JSON=true" >> "$GITHUB_ENV"
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          else
+            echo "::error::Missing app/google-services.json! Upload it to app/google-services.json in your private repo OR add GitHub Secret GOOGLE_SERVICES_JSON."
             exit 1
           fi
 
@@ -139,3 +152,6 @@ jobs:
         if: always()
         run: |
           rm -rf "$GITHUB_WORKSPACE/key-backup" "$GITHUB_WORKSPACE/my-upload-key.jks" "$GITHUB_WORKSPACE/.env"
+          if [ "${RESTORED_GS_JSON:-false}" = "true" ]; then
+            rm -f "$GITHUB_WORKSPACE/app/google-services.json"
+          fi
