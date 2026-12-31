@@ -1,11 +1,11 @@
 
-name: Get SHA256 Fingerprints
+name: Extract SHA256
 
 on:
   workflow_dispatch:
 
 jobs:
-  fingerprint:
+  sha256:
     runs-on: ubuntu-latest
 
     steps:
@@ -18,6 +18,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Get SHA256
+      - name: Extract SHA256
+        env:
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          gradle signingReport
+          keytool -list -v \
+            -keystore my-upload-key.jks \
+            -alias upload \
+            -storepass "$STORE_PASS"
