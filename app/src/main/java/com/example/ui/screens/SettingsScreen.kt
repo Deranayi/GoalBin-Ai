@@ -22,10 +22,12 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -54,7 +56,8 @@ fun SettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onOddsFormatChange: (OddsFormat) -> Unit,
     onNotifChange: (String, Boolean) -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onRefreshProviders: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -154,11 +157,24 @@ fun SettingsScreen(
         // Data Providers Health Monitor
         item {
             GoalBinCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Storage, contentDescription = null, tint = ext.positive, modifier = Modifier.size(20.dp))
-                    Text(s.dataProvidersTitle, style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Storage, contentDescription = null, tint = ext.positive, modifier = Modifier.size(20.dp))
+                        Text(s.dataProvidersTitle, style = MaterialTheme.typography.titleMedium)
+                    }
+                    IconButton(
+                        onClick = onRefreshProviders,
+                        enabled = !state.isSyncing,
+                        modifier = Modifier.testTag("refresh_providers_btn")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = s.refresh, tint = ext.positive)
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 state.providers.forEach { p ->
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -179,6 +195,13 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                             color = ext.textMuted
                         )
+                        if (!p.lastError.isNullOrBlank()) {
+                            Text(
+                                p.lastError,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.warning
+                            )
+                        }
                     }
                 }
             }

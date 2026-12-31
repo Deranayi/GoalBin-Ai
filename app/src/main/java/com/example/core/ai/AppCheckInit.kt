@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
@@ -16,10 +17,58 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+/**
+ * Ensures default [FirebaseApp] is initialized safely even if FirebaseInitProvider did not run
+ * or had trouble resolving generated resources across namespace/applicationId splits.
+ */
+fun ensureFirebaseInitialized(context: Context): Boolean {
+    val appContext = context.applicationContext ?: context
+    return try {
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) return true
+        if (FirebaseApp.initializeApp(appContext) != null) return true
+
+        val fromRes = FirebaseOptions.fromResource(appContext)
+        if (fromRes != null) {
+            FirebaseApp.initializeApp(appContext, fromRes)
+            if (FirebaseApp.getApps(appContext).isNotEmpty()) return true
+        }
+
+        val res = appContext.resources
+        fun readStr(name: String): String? {
+            val id = res.getIdentifier(name, "string", appContext.packageName)
+            return if (id != 0) appContext.getString(id).takeIf { it.isNotBlank() } else null
+        }
+        val appId = readStr("google_app_id")
+        val apiKey = readStr("google_api_key")
+        val projectId = readStr("project_id")
+        if (appId != null && apiKey != null && projectId != null) {
+            val options = FirebaseOptions.Builder()
+                .setApplicationId(appId)
+                .setApiKey(apiKey)
+                .setProjectId(projectId)
+                .apply {
+                    readStr("gcm_defaultSenderId")?.let { setGcmSenderId(it) }
+                    readStr("google_storage_bucket")?.let { setStorageBucket(it) }
+                }
+                .build()
+            FirebaseApp.initializeApp(appContext, options)
+        }
+        val initialized = FirebaseApp.getApps(appContext).isNotEmpty()
+        if (!initialized) {
+            Log.e(TAG, "FirebaseApp could not be initialized: missing google-services resources in package ${appContext.packageName}")
+        }
+        initialized
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to initialize FirebaseApp", e)
+        false
+    }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!ensureFirebaseInitialized(context)) {
+            Log.e(TAG, "Skipping App Check setup because FirebaseApp is not initialized.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

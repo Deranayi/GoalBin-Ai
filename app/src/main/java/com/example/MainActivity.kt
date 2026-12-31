@@ -33,6 +33,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +94,12 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
 
     var currentTab by remember { mutableStateOf(AppDestination.HOME) }
     var showAssistant by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab == AppDestination.SETTINGS) {
+            vm.refreshProviderHealth()
+        }
+    }
 
     GoalBinTheme(
         themeMode = state.settings.themeMode,
@@ -158,13 +165,15 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                         }
                     },
                     floatingActionButton = {
-                        FloatingActionButton(
-                            onClick = { showAssistant = true },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("ai_assistant_fab")
-                        ) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = s.aiAssistantTitle)
+                        if (currentTab != AppDestination.SETTINGS) {
+                            FloatingActionButton(
+                                onClick = { showAssistant = true },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.testTag("ai_assistant_fab")
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = s.aiAssistantTitle)
+                            }
                         }
                     }
                 ) { innerPadding ->
@@ -227,7 +236,11 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                     onThemeChange = { vm.setThemeMode(it) },
                                     onOddsFormatChange = { vm.setOddsFormat(it) },
                                     onNotifChange = { key, enabled -> vm.setNotificationPref(key, enabled) },
-                                    onClearCache = { vm.clearApiCache() }
+                                    onClearCache = { vm.clearApiCache() },
+                                    onRefreshProviders = {
+                                        vm.refreshAll()
+                                        vm.refreshProviderHealth()
+                                    }
                                 )
                             }
                         }

@@ -159,7 +159,7 @@ class FootballApiManager(
             dailyLimit = null,
             lastSuccessUtc = openLigaLastSuccess,
             lastError = openLigaLastError,
-            capabilities = listOf("Bundesliga", "2. Bundesliga", "DFB-Pokal", "Live Tables", "HT/FT Scores")
+            capabilities = listOf("Bundesliga", "2. Bundesliga", "3. Liga", "DFB-Pokal", "Live Tables", "HT/FT Scores")
         ),
         ProviderHealth(
             id = "thesportsdb",

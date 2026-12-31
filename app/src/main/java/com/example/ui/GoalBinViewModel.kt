@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.ai.ensureFirebaseInitialized
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.OddsFormat
 import com.example.core.preferences.UserPreferencesRepository
@@ -204,6 +205,10 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun refreshProviderHealth() {
+        _providers.value = repository.getProviderHealth()
+    }
+
     fun regenerateSlips() {
         viewModelScope.launch {
             val currentFixtures = uiState.value.fixtures
@@ -255,11 +260,21 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         _aiReportState.value = AiReportUiState.Idle
     }
 
+    private fun firebaseMissingMessage(lang: AppLanguage): String = when (lang) {
+        AppLanguage.PERSIAN -> "پیکربندی Firebase (فایل google-services.json) در این نسخه APK موجود نیست. لطفاً نسخه جدید را با وجود فایل app/google-services.json دوباره بسازید."
+        AppLanguage.SORANI -> "ڕێکخستنی Firebase (فایلی google-services.json) لەم وەشانی APKدا نییە. تکایە وەشانی نوێ بە فایلی app/google-services.json دووبارە دروست بکەرەوە."
+        AppLanguage.ENGLISH -> "Firebase configuration (app/google-services.json) is missing in this APK build. Rebuild the app with app/google-services.json included."
+    }
+
     fun generateAiReportForCurrent() {
         val analysis = _selectedAnalysis.value ?: return
         val lang = settingsFlow.value.language
         viewModelScope.launch {
             _aiReportState.value = AiReportUiState.Loading
+            if (!ensureFirebaseInitialized(getApplication())) {
+                _aiReportState.value = AiReportUiState.Error(firebaseMissingMessage(lang))
+                return@launch
+            }
             try {
                 val report = aiService.generateStructuredMatchReport(analysis, lang)
                 repository.saveAiReport(analysis.fixture, report)
@@ -299,6 +314,16 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             val state = uiState.value
+            if (!ensureFirebaseInitialized(getApplication())) {
+                _chatMessages.value = _chatMessages.value.map { m ->
+                    if (m.id == assistantMsgId) m.copy(
+                        text = firebaseMissingMessage(state.settings.language),
+                        isError = true
+                    ) else m
+                }
+                _isChatStreaming.value = false
+                return@launch
+            }
             try {
                 val finalText = aiService.streamAssistantReply(
                     userQuestion = trimmed,
