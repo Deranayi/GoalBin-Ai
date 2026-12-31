@@ -80,7 +80,19 @@ data class ExtraStrings(
     val compareAiInsightBtn: String,
     val compareAiInsightTitle: String,
     val compareNoMatchesForTier: String,
-    val compareCustomTeamBadge: String
+    val compareCustomTeamBadge: String,
+    // Translation feedback & Compare schedule check
+    val translationFailedToast: String,
+    val translationDoneToast: String,
+    val upcomingMatchFoundBadge: String,
+    val noScheduledMatchToast: String,
+    val noScheduledMatchTitle: String,
+    val noScheduledMatchBody: String,
+    val checkingScheduleNotice: String,
+    val loadingAllTeamsNotice: String,
+    val allLeaguesChip: String,
+    val openFullMatchDetail: String,
+    val translateVerdictBtn: String
 )
 
 private val EnglishExtraStrings = ExtraStrings(
@@ -154,7 +166,18 @@ private val EnglishExtraStrings = ExtraStrings(
     compareAiInsightBtn = "Generate AI Verdict (Gemini)",
     compareAiInsightTitle = "AI Matchup Verdict",
     compareNoMatchesForTier = "No strong options met this tier's threshold.",
-    compareCustomTeamBadge = "Custom"
+    compareCustomTeamBadge = "Custom",
+    translationFailedToast = "Translation failed. Check connection or try again.",
+    translationDoneToast = "Translated successfully.",
+    upcomingMatchFoundBadge = "Scheduled Upcoming Match",
+    noScheduledMatchToast = "These two teams do not have a scheduled match against each other.",
+    noScheduledMatchTitle = "No Upcoming Match Found",
+    noScheduledMatchBody = "No upcoming fixture was found between these two clubs across all leagues. Showing analytical comparison below.",
+    checkingScheduleNotice = "Checking schedules across all leagues…",
+    loadingAllTeamsNotice = "Loading teams from all leagues…",
+    allLeaguesChip = "All Leagues",
+    openFullMatchDetail = "Open Full Analysis",
+    translateVerdictBtn = "Translate"
 )
 
 private val PersianExtraStrings = ExtraStrings(
@@ -228,7 +251,18 @@ private val PersianExtraStrings = ExtraStrings(
     compareAiInsightBtn = "تحلیل هوشمند هوش مصنوعی (Gemini)",
     compareAiInsightTitle = "جمع‌بندی هوشمند هوش مصنوعی",
     compareNoMatchesForTier = "گزینه مناسبی در این سطح ریسک یافت نشد.",
-    compareCustomTeamBadge = "دلخواه"
+    compareCustomTeamBadge = "دلخواه",
+    translationFailedToast = "ترجمه انجام نشد. اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.",
+    translationDoneToast = "ترجمه با موفقیت انجام شد.",
+    upcomingMatchFoundBadge = "بازی پیش‌رو یافت شد",
+    noScheduledMatchToast = "این دو تیم در حال حاضر بازی با یکدیگر ندارند.",
+    noScheduledMatchTitle = "بازی پیش‌رویی یافت نشد",
+    noScheduledMatchBody = "در حال حاضر هیچ بازی برنامه‌ریزی‌شده‌ای بین این دو تیم در لیگ‌ها وجود ندارد. تحلیل و مقایسه تحلیلی در زیر نمایش داده شده است.",
+    checkingScheduleNotice = "در حال بررسی برنامه بازی‌ها در تمام لیگ‌ها…",
+    loadingAllTeamsNotice = "در حال بارگذاری تیم‌های تمام لیگ‌ها…",
+    allLeaguesChip = "همه لیگ‌ها",
+    openFullMatchDetail = "مشاهده تحلیل کامل بازی",
+    translateVerdictBtn = "ترجمه"
 )
 
 private val SoraniExtraStrings = ExtraStrings(
@@ -302,7 +336,18 @@ private val SoraniExtraStrings = ExtraStrings(
     compareAiInsightBtn = "شیکاری زیرەکی دەستکرد (Gemini)",
     compareAiInsightTitle = "پوختەی زیرەکی دەستکرد",
     compareNoMatchesForTier = "هیچ بژاردەیەکی گونجاو بۆ ئەم ئاستە نەدۆزرایەوە.",
-    compareCustomTeamBadge = "دڵخواز"
+    compareCustomTeamBadge = "دڵخواز",
+    translationFailedToast = "وەرگێڕان سەرکەوتوو نەبوو. تکایە دووبارە هەوڵ بدەرەوە.",
+    translationDoneToast = "وەرگێڕان بە سەرکەوتوویی ئەنجام درا.",
+    upcomingMatchFoundBadge = "یاریی داهاتوو دۆزرایەوە",
+    noScheduledMatchToast = "ئەم دوو تیمە لە ئێستادا یارییان بەرامبەر یەکتر نییە.",
+    noScheduledMatchTitle = "هیچ یارییەکی داهاتوو نەدۆزرایەوە",
+    noScheduledMatchBody = "لە ئێستادا هیچ یارییەکی دیاریکراو لە نێوان ئەم دوو تیمەدا لە خولەکاندا نییە. شیکاریی بەراوردکاری لە خوارەوە پیشان دراوە.",
+    checkingScheduleNotice = "خەریکی پشکنینی خشتەی یارییەکانی هەموو خولەکانە…",
+    loadingAllTeamsNotice = "خەریکی هێنانی تیمەکانی هەموو خولەکانە…",
+    allLeaguesChip = "هەموو خولەکان",
+    openFullMatchDetail = "کردنەوەی شیکاریی تەواو",
+    translateVerdictBtn = "وەرگێڕان"
 )
 
 fun extraStringsFor(language: AppLanguage): ExtraStrings = when (language) {

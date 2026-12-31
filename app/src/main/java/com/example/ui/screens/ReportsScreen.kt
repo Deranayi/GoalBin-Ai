@@ -67,6 +67,9 @@ import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.ReliabilityArcGauge
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TeamLogoPair
+import com.example.ui.components.findTeamLogos
+import com.example.ui.components.splitMatchTitleTeams
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import kotlin.math.roundToInt
@@ -324,7 +327,7 @@ private fun TrackedBetsTabContent(
         // Saved AI Match Reports (distinct NO BET / Recommendation cards)
         if (state.savedReports.isNotEmpty()) {
             item { ReportsSectionHeader(s.savedReports, ext.modelAccent) }
-            items(state.savedReports) { (matchTitle, report) ->
+            items(state.savedReports, key = { "${it.first}_${it.second.generatedAtUtc}" }) { (matchTitle, report) ->
                 val keyBase = "rep_${report.generatedAtUtc}"
                 val trRec = if (report.languageCode != lang.code) state.translatedTexts["${keyBase}_rec"] else null
                 val trSum = if (report.languageCode != lang.code) state.translatedTexts["${keyBase}_sum"] else null
@@ -335,14 +338,33 @@ private fun TrackedBetsTabContent(
                     report.recommendation.contains("AVOID", ignoreCase = true)
                 val badgeAccent = if (isNoBet) ext.warning else ext.positive
                 val badgeBg = if (isNoBet) ext.warningContainer else ext.positiveContainer
-                GoalBinCard(accentBorderColor = badgeAccent.copy(alpha = 0.35f)) {
+                val parsedTeams = splitMatchTitleTeams(matchTitle)
+                GoalBinCard(
+                    modifier = Modifier.animateItem(),
+                    accentBorderColor = badgeAccent.copy(alpha = 0.35f)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(matchTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (parsedTeams != null) {
+                                    val (hLogo, aLogo) = findTeamLogos(state.fixtures, null, parsedTeams.first, parsedTeams.second)
+                                    TeamLogoPair(parsedTeams.first, hLogo, parsedTeams.second, aLogo, sizeDp = 22)
+                                }
+                                Text(
+                                    matchTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 StatusPill(
                                     text = shownRec,
@@ -401,15 +423,34 @@ private fun TrackedBetsTabContent(
                 val mLoc = DynamicTextLocalizer.marketName(pred.marketKey, pred.marketName, s)
                 val sLoc = DynamicTextLocalizer.selectionLabel(pred.marketKey, pred.selectionKey, pred.selectionLabel, s)
 
-                GoalBinCard {
+                val (hLogo, aLogo) = findTeamLogos(state.fixtures, pred.fixtureId, pred.homeTeam, pred.awayTeam)
+                GoalBinCard(modifier = Modifier.animateItem()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${pred.homeTeam} ${s.vsLabel} ${pred.awayTeam}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                            Text("${pred.leagueName} · $mLoc", style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TeamLogoPair(pred.homeTeam, hLogo, pred.awayTeam, aLogo, sizeDp = 24)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${pred.homeTeam} ${s.vsLabel} ${pred.awayTeam}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${pred.leagueName} · $mLoc",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             StatusPill(badgeLabel, bg, fg)
@@ -568,7 +609,10 @@ private fun TrackedSlipsTabContent(
                 }
                 val (badgeLabel, bg, fg) = settlementStyle(overallOutcome, s, ext)
 
-                GoalBinCard(accentBorderColor = tierColor.copy(alpha = 0.38f)) {
+                GoalBinCard(
+                    modifier = Modifier.animateItem(),
+                    accentBorderColor = tierColor.copy(alpha = 0.38f)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -616,17 +660,29 @@ private fun TrackedSlipsTabContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    "$mLoc · $sLoc @ ${LocalizedFormatter.formatOdds(sel.oddsUsed, oddsFormat, lang)}",
-                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                    color = ext.textMuted
-                                )
+                            val (hLogo, aLogo) = findTeamLogos(state.fixtures, sel.fixtureId, sel.homeTeam, sel.awayTeam)
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TeamLogoPair(sel.homeTeam, hLogo, sel.awayTeam, aLogo, sizeDp = 22)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "$mLoc · $sLoc @ ${LocalizedFormatter.formatOdds(sel.oddsUsed, oddsFormat, lang)}",
+                                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                                        color = ext.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             StatusPill(legLabel, legBg, legFg)
                         }

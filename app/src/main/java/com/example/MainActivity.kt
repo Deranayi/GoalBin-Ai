@@ -126,7 +126,12 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
     val aiReportState by vm.aiReportState.collectAsStateWithLifecycle()
     val fifteenMarketState by vm.fifteenMarketState.collectAsStateWithLifecycle()
     val isTranslatingReport by vm.isTranslatingReport.collectAsStateWithLifecycle()
+    val translationFeedback by vm.translationFeedback.collectAsStateWithLifecycle()
     val compareResult by vm.compareResult.collectAsStateWithLifecycle()
+    val allCatalogTeams by vm.allCatalogTeams.collectAsStateWithLifecycle()
+    val isLoadingAllTeams by vm.isLoadingAllTeams.collectAsStateWithLifecycle()
+    val isCheckingCompareSchedule by vm.isCheckingCompareSchedule.collectAsStateWithLifecycle()
+    val noMatchEvent by vm.noMatchEvent.collectAsStateWithLifecycle()
     val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
     val isChatStreaming by vm.isChatStreaming.collectAsStateWithLifecycle()
     val isCloudSyncing by vm.isCloudSyncing.collectAsStateWithLifecycle()
@@ -205,6 +210,12 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
         }
     }
 
+    LaunchedEffect(showCompareTeams) {
+        if (showCompareTeams) {
+            vm.loadAllCatalogTeams()
+        }
+    }
+
     GoalBinTheme(
         themeMode = state.settings.themeMode,
         language = state.settings.language,
@@ -214,6 +225,25 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
     ) {
         val s = LocalAppStrings.current
         val ext = GoalBinThemeDefaults.colors
+
+        LaunchedEffect(translationFeedback) {
+            val feedback = translationFeedback ?: return@LaunchedEffect
+            val (ok, detail) = feedback
+            val msg = if (ok) {
+                s.extras.translationDoneToast
+            } else {
+                detail.ifBlank { s.extras.translationFailedToast }
+            }
+            Toast.makeText(context, msg, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+            vm.consumeTranslationFeedback()
+        }
+
+        LaunchedEffect(noMatchEvent) {
+            if (noMatchEvent != null) {
+                Toast.makeText(context, s.extras.noScheduledMatchToast, Toast.LENGTH_LONG).show()
+                vm.consumeNoMatchEvent()
+            }
+        }
 
         if (currentUser == null && !state.settings.guestModeAccepted) {
             AuthScreen(
@@ -294,6 +324,9 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                         CompareTeamsScreen(
                             state = state,
                             compareResult = compareResult,
+                            allCatalogTeams = allCatalogTeams,
+                            isLoadingAllTeams = isLoadingAllTeams,
+                            isCheckingSchedule = isCheckingCompareSchedule,
                             onBack = {
                                 showCompareTeams = false
                             },
@@ -302,6 +335,13 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                             },
                             onGenerateAiVerdict = {
                                 vm.generateCompareAiVerdict()
+                            },
+                            onTranslateAiVerdict = {
+                                vm.translateCompareAiVerdict()
+                            },
+                            onOpenUpcomingMatch = { fx ->
+                                showCompareTeams = false
+                                vm.openFixtureAnalysis(fx)
                             }
                         )
                     }
@@ -364,90 +404,96 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            when (currentTab) {
-                                AppDestination.HOME -> HomeScreen(
-                                    state = state,
-                                    onRefresh = { vm.refreshAll() },
-                                    onOpenFixture = { vm.openFixtureAnalysis(it) },
-                                    onToggleFavorite = { vm.toggleFavorite(it) },
-                                    onNavigateToMatches = {
-                                        vm.setMatchesShowStandings(false)
-                                        currentTab = AppDestination.MATCHES
-                                    },
-                                    onNavigateToSlips = { currentTab = AppDestination.SLIPS },
-                                    onNavigateToStandings = {
-                                        currentTab = AppDestination.MATCHES
-                                        vm.openStandingsForLeague(null)
-                                    },
-                                    onOpenCompareTeams = {
-                                        showCompareTeams = true
-                                    }
-                                )
-                                AppDestination.MATCHES -> MatchesScreen(
-                                    state = state,
-                                    fixtures = filteredFixtures,
-                                    onSearchChange = { vm.setSearchQuery(it) },
-                                    onFilterChange = { vm.setFilter(it) },
-                                    onLeagueChange = { vm.setLeagueFilter(it) },
-                                    onRefresh = { vm.refreshAll() },
-                                    onOpenFixture = { vm.openFixtureAnalysis(it) },
-                                    onToggleFavorite = { vm.toggleFavorite(it) },
-                                    onSetShowStandings = { vm.setMatchesShowStandings(it) },
-                                    onSelectStandingsLeague = { slug, force -> vm.selectStandingsLeague(slug, force) },
-                                    onOpenCompareTeams = { showCompareTeams = true }
-                                )
-                                AppDestination.SLIPS -> SlipsScreen(
-                                    state = state,
-                                    onRegenerateSlips = { vm.regenerateSlips() },
-                                    onTrackSlip = { slipId ->
-                                        vm.trackSlip(slipId) { ok ->
-                                            if (ok) Toast.makeText(context, s.slipAddedMsg, Toast.LENGTH_SHORT).show()
+                            androidx.compose.animation.Crossfade(
+                                targetState = currentTab,
+                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                                label = "main_tab_crossfade"
+                            ) { tab ->
+                                when (tab) {
+                                    AppDestination.HOME -> HomeScreen(
+                                        state = state,
+                                        onRefresh = { vm.refreshAll() },
+                                        onOpenFixture = { vm.openFixtureAnalysis(it) },
+                                        onToggleFavorite = { vm.toggleFavorite(it) },
+                                        onNavigateToMatches = {
+                                            vm.setMatchesShowStandings(false)
+                                            currentTab = AppDestination.MATCHES
+                                        },
+                                        onNavigateToSlips = { currentTab = AppDestination.SLIPS },
+                                        onNavigateToStandings = {
+                                            currentTab = AppDestination.MATCHES
+                                            vm.openStandingsForLeague(null)
+                                        },
+                                        onOpenCompareTeams = {
+                                            showCompareTeams = true
                                         }
-                                    },
-                                    onUntrackSlip = { slipId ->
-                                        vm.untrackSlip(slipId) { ok ->
-                                            Toast.makeText(context, if (ok) s.slipRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
+                                    )
+                                    AppDestination.MATCHES -> MatchesScreen(
+                                        state = state,
+                                        fixtures = filteredFixtures,
+                                        onSearchChange = { vm.setSearchQuery(it) },
+                                        onFilterChange = { vm.setFilter(it) },
+                                        onLeagueChange = { vm.setLeagueFilter(it) },
+                                        onRefresh = { vm.refreshAll() },
+                                        onOpenFixture = { vm.openFixtureAnalysis(it) },
+                                        onToggleFavorite = { vm.toggleFavorite(it) },
+                                        onSetShowStandings = { vm.setMatchesShowStandings(it) },
+                                        onSelectStandingsLeague = { slug, force -> vm.selectStandingsLeague(slug, force) },
+                                        onOpenCompareTeams = { showCompareTeams = true }
+                                    )
+                                    AppDestination.SLIPS -> SlipsScreen(
+                                        state = state,
+                                        onRegenerateSlips = { vm.regenerateSlips() },
+                                        onTrackSlip = { slipId ->
+                                            vm.trackSlip(slipId) { ok ->
+                                                if (ok) Toast.makeText(context, s.slipAddedMsg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onUntrackSlip = { slipId ->
+                                            vm.untrackSlip(slipId) { ok ->
+                                                Toast.makeText(context, if (ok) s.slipRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
+                                            }
                                         }
-                                    }
-                                )
-                                AppDestination.REPORTS -> ReportsScreen(
-                                    state = state,
-                                    userEmail = currentUser?.email ?: currentUser?.displayName,
-                                    isCloudSyncing = isCloudSyncing,
-                                    onSyncNow = { vm.syncNowToCloud() },
-                                    onSignInGoogle = triggerGoogleSignIn,
-                                    onDeletePrediction = { predId ->
-                                        vm.deleteTrackedPrediction(predId) { ok ->
-                                            Toast.makeText(context, if (ok) s.betRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
+                                    )
+                                    AppDestination.REPORTS -> ReportsScreen(
+                                        state = state,
+                                        userEmail = currentUser?.email ?: currentUser?.displayName,
+                                        isCloudSyncing = isCloudSyncing,
+                                        onSyncNow = { vm.syncNowToCloud() },
+                                        onSignInGoogle = triggerGoogleSignIn,
+                                        onDeletePrediction = { predId ->
+                                            vm.deleteTrackedPrediction(predId) { ok ->
+                                                Toast.makeText(context, if (ok) s.betRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onUntrackSlip = { slipId ->
+                                            vm.untrackSlip(slipId) { ok ->
+                                                Toast.makeText(context, if (ok) s.slipRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
+                                            }
                                         }
-                                    },
-                                    onUntrackSlip = { slipId ->
-                                        vm.untrackSlip(slipId) { ok ->
-                                            Toast.makeText(context, if (ok) s.slipRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                )
-                                AppDestination.SETTINGS -> SettingsScreen(
-                                    state = state,
-                                    userEmail = currentUser?.email ?: currentUser?.displayName,
-                                    isCloudSyncing = isCloudSyncing,
-                                    cloudSyncStatus = cloudSyncStatus,
-                                    onLanguageChange = { vm.setLanguage(it) },
-                                    onThemeChange = { vm.setThemeMode(it) },
-                                    onOddsFormatChange = { vm.setOddsFormat(it) },
-                                    onFontScaleChange = { vm.setFontScale(it) },
-                                    onEnglishDigitsChange = { vm.setUseEnglishDigits(it) },
-                                    onTimezoneChange = { vm.setTimezoneId(it) },
-                                    onNotifChange = { key, enabled -> vm.setNotificationPref(key, enabled) },
-                                    onClearCache = { vm.clearApiCache() },
-                                    onRefreshProviders = {
-                                        vm.refreshAll()
-                                        vm.refreshProviderHealth()
-                                    },
-                                    onSyncNow = { vm.syncNowToCloud() },
-                                    onSignInGoogle = triggerGoogleSignIn,
-                                    onSignOut = triggerSignOut
-                                )
+                                    )
+                                    AppDestination.SETTINGS -> SettingsScreen(
+                                        state = state,
+                                        userEmail = currentUser?.email ?: currentUser?.displayName,
+                                        isCloudSyncing = isCloudSyncing,
+                                        cloudSyncStatus = cloudSyncStatus,
+                                        onLanguageChange = { vm.setLanguage(it) },
+                                        onThemeChange = { vm.setThemeMode(it) },
+                                        onOddsFormatChange = { vm.setOddsFormat(it) },
+                                        onFontScaleChange = { vm.setFontScale(it) },
+                                        onEnglishDigitsChange = { vm.setUseEnglishDigits(it) },
+                                        onTimezoneChange = { vm.setTimezoneId(it) },
+                                        onNotifChange = { key, enabled -> vm.setNotificationPref(key, enabled) },
+                                        onClearCache = { vm.clearApiCache() },
+                                        onRefreshProviders = {
+                                            vm.refreshAll()
+                                            vm.refreshProviderHealth()
+                                        },
+                                        onSyncNow = { vm.syncNowToCloud() },
+                                        onSignInGoogle = triggerGoogleSignIn,
+                                        onSignOut = triggerSignOut
+                                    )
+                                }
                             }
                         }
                     }

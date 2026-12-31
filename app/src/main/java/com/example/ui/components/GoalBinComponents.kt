@@ -1,11 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -84,10 +92,32 @@ fun GoalBinCard(
     } else {
         BorderStroke(1.dp, accentBorderColor ?: ext.border)
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (onClick != null && isPressed) 0.984f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "goalbin_card_press_scale"
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(bounded = true, color = ext.positive.copy(alpha = 0.25f)),
+                        onClick = onClick
+                    )
+                } else Modifier
+            ),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         tonalElevation = 1.dp,
@@ -103,10 +133,77 @@ fun GoalBinCard(
                         )
                     )
                 )
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .padding(13.dp),
             content = content
         )
     }
+}
+
+@Composable
+fun TeamLogoPair(
+    homeName: String,
+    homeLogoUrl: String?,
+    awayName: String,
+    awayLogoUrl: String?,
+    sizeDp: Int = 24,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        TeamBadge(homeName, homeLogoUrl, sizeDp)
+        TeamBadge(awayName, awayLogoUrl, sizeDp)
+    }
+}
+
+fun findTeamLogos(
+    fixtures: List<FixtureSummary>,
+    fixtureId: String?,
+    homeName: String,
+    awayName: String
+): Pair<String?, String?> {
+    if (!fixtureId.isNullOrBlank()) {
+        val exact = fixtures.firstOrNull { it.id == fixtureId }
+        if (exact != null) {
+            return exact.homeTeam.logoUrl to exact.awayTeam.logoUrl
+        }
+    }
+    val hNorm = homeName.trim().lowercase()
+    val aNorm = awayName.trim().lowercase()
+    fun lookupSingle(nameNorm: String): String? {
+        if (nameNorm.isBlank()) return null
+        for (f in fixtures) {
+            if (f.homeTeam.name.trim().lowercase() == nameNorm && !f.homeTeam.logoUrl.isNullOrBlank()) {
+                return f.homeTeam.logoUrl
+            }
+            if (f.awayTeam.name.trim().lowercase() == nameNorm && !f.awayTeam.logoUrl.isNullOrBlank()) {
+                return f.awayTeam.logoUrl
+            }
+        }
+        return null
+    }
+    return lookupSingle(hNorm) to lookupSingle(aNorm)
+}
+
+fun splitMatchTitleTeams(title: String): Pair<String, String>? {
+    val separators = listOf(" vs ", " VS ", " - ", " – ")
+    for (sep in separators) {
+        val idx = title.indexOf(sep)
+        if (idx > 0 && idx + sep.length < title.length) {
+            val h = title.substring(0, idx).trim()
+            val a = title.substring(idx + sep.length).trim()
+            if (h.isNotBlank() && a.isNotBlank()) return h to a
+        }
+    }
+    return null
 }
 
 /**

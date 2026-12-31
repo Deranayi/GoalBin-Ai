@@ -25,14 +25,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +73,7 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
 import com.example.domain.model.EvaluatedMarket
+import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchStatus
 import com.example.ui.CompareTeamOption
 import com.example.ui.CompareTeamsResult
@@ -86,9 +91,14 @@ import com.example.ui.theme.TabularNumberStyle
 fun CompareTeamsScreen(
     state: MainUiState,
     compareResult: CompareTeamsResult?,
+    allCatalogTeams: List<CompareTeamOption> = emptyList(),
+    isLoadingAllTeams: Boolean = false,
+    isCheckingSchedule: Boolean = false,
     onBack: () -> Unit,
     onCheckBestOptions: (CompareTeamOption, CompareTeamOption) -> Unit,
-    onGenerateAiVerdict: () -> Unit
+    onGenerateAiVerdict: () -> Unit,
+    onTranslateAiVerdict: () -> Unit = {},
+    onOpenUpcomingMatch: (FixtureSummary) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
@@ -96,13 +106,35 @@ fun CompareTeamsScreen(
     val lang = state.settings.language
     val oddsFormat = state.settings.oddsFormat
 
-    // Deduplicated catalog of clubs from live fixtures + league standings
-    val teamCatalog = remember(state.fixtures, state.standingsRows) {
+    // Deduplicated catalog merging all 28 leagues + live fixtures + standings
+    val teamCatalog = remember(allCatalogTeams, state.fixtures, state.standingsRows, state.standingsLeagueSlug) {
         val map = linkedMapOf<String, CompareTeamOption>()
+
+        fun upsert(candidate: CompareTeamOption) {
+            val key = candidate.name.trim().lowercase()
+            if (key.isBlank()) return
+            val existing = map[key]
+            if (existing == null) {
+                map[key] = candidate
+            } else {
+                map[key] = existing.copy(
+                    logoUrl = existing.logoUrl ?: candidate.logoUrl,
+                    form = existing.form ?: candidate.form,
+                    leagueRank = existing.leagueRank ?: candidate.leagueRank,
+                    played = existing.played ?: candidate.played,
+                    wins = existing.wins ?: candidate.wins,
+                    draws = existing.draws ?: candidate.draws,
+                    losses = existing.losses ?: candidate.losses,
+                    goalsFor = existing.goalsFor ?: candidate.goalsFor,
+                    goalsAgainst = existing.goalsAgainst ?: candidate.goalsAgainst,
+                    points = existing.points ?: candidate.points
+                )
+            }
+        }
+
         state.fixtures.forEach { f ->
-            val hKey = f.homeTeam.name.trim().lowercase()
-            if (hKey.isNotBlank() && !map.containsKey(hKey)) {
-                map[hKey] = CompareTeamOption(
+            upsert(
+                CompareTeamOption(
                     id = f.homeTeam.id,
                     name = f.homeTeam.name,
                     shortName = f.homeTeam.shortName,
@@ -119,10 +151,9 @@ fun CompareTeamsScreen(
                     goalsAgainst = f.homeTeam.goalsAgainst,
                     points = f.homeTeam.points
                 )
-            }
-            val aKey = f.awayTeam.name.trim().lowercase()
-            if (aKey.isNotBlank() && !map.containsKey(aKey)) {
-                map[aKey] = CompareTeamOption(
+            )
+            upsert(
+                CompareTeamOption(
                     id = f.awayTeam.id,
                     name = f.awayTeam.name,
                     shortName = f.awayTeam.shortName,
@@ -139,12 +170,11 @@ fun CompareTeamsScreen(
                     goalsAgainst = f.awayTeam.goalsAgainst,
                     points = f.awayTeam.points
                 )
-            }
+            )
         }
         state.standingsRows.forEach { row ->
-            val key = row.teamName.trim().lowercase()
-            if (key.isNotBlank() && !map.containsKey(key)) {
-                map[key] = CompareTeamOption(
+            upsert(
+                CompareTeamOption(
                     id = "st_${row.normalizedName}",
                     name = row.teamName,
                     shortName = row.shortName.ifBlank { row.teamName.take(3).uppercase() },
@@ -160,9 +190,19 @@ fun CompareTeamsScreen(
                     goalsAgainst = row.goalsAgainst,
                     points = row.points
                 )
-            }
+            )
         }
+        allCatalogTeams.forEach { upsert(it) }
+
         map.values.sortedBy { it.name.lowercase() }
+    }
+
+    val leagueOptions = remember(teamCatalog) {
+        teamCatalog
+            .map { it.leagueSlug to it.leagueName }
+            .filter { it.first.isNotBlank() && it.first != "custom" }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
     }
 
     val upcomingQuickMatches = remember(state.fixtures) {
@@ -205,6 +245,8 @@ fun CompareTeamsScreen(
         TeamPickerDialog(
             title = if (pickingHome == true) s.extras.selectHomeTeam else s.extras.selectAwayTeam,
             teams = teamCatalog,
+            leagues = leagueOptions,
+            isLoadingAllTeams = isLoadingAllTeams,
             onSelect = { chosen ->
                 if (pickingHome == true) homeTeam = chosen else awayTeam = chosen
                 validationError = null
@@ -332,6 +374,7 @@ fun CompareTeamsScreen(
                                 }
                             }
                         },
+                        enabled = !isCheckingSchedule,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
@@ -342,12 +385,27 @@ fun CompareTeamsScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Icon(Icons.Default.CompareArrows, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = s.extras.checkBestOptions,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
+                        if (isCheckingSchedule) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = s.extras.checkingScheduleNotice,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Icon(Icons.Default.CompareArrows, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = s.extras.checkBestOptions,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
                     }
                 }
             }
@@ -435,6 +493,54 @@ fun CompareTeamsScreen(
             if (compareResult != null) {
                 val analysis = compareResult.analysis
                 val f = analysis.fixture
+                val upcoming = compareResult.upcomingFixture
+
+                // Scheduled Upcoming Match OR No Match Notice Banner
+                item {
+                    if (upcoming != null) {
+                        UpcomingScheduledMatchCard(
+                            fixture = upcoming,
+                            language = lang,
+                            oddsFormat = oddsFormat,
+                            onOpenMatch = { onOpenUpcomingMatch(upcoming) }
+                        )
+                    } else {
+                        GoalBinCard(accentBorderColor = ext.warning.copy(alpha = 0.50f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ext.warningContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.EventBusy,
+                                        contentDescription = s.extras.noScheduledMatchTitle,
+                                        tint = ext.warning,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = s.extras.noScheduledMatchTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = ext.warning
+                                    )
+                                    Text(
+                                        text = s.extras.noScheduledMatchBody,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Head-to-Head Summary & xG Card
                 item {
@@ -601,15 +707,60 @@ fun CompareTeamsScreen(
                 // Optional Gemini AI Matchup Verdict
                 item {
                     GoalBinCard(accentBorderColor = ext.modelAccent.copy(alpha = 0.35f)) {
-                        Text(
-                            text = s.extras.compareAiInsightTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = s.extras.compareAiInsightTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (compareResult.aiVerdict != null) {
+                                OutlinedButton(
+                                    onClick = onTranslateAiVerdict,
+                                    enabled = !compareResult.isTranslatingVerdict && !compareResult.isGeneratingVerdict,
+                                    border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("compare_translate_verdict_btn")
+                                ) {
+                                    if (compareResult.isTranslatingVerdict) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = ext.modelAccent
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = s.extras.translateVerdictBtn,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ext.modelAccent
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Default.Translate,
+                                            contentDescription = s.extras.translateVerdictBtn,
+                                            tint = ext.modelAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = s.extras.translateVerdictBtn,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ext.modelAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = onGenerateAiVerdict,
-                            enabled = !compareResult.isGeneratingVerdict,
+                            enabled = !compareResult.isGeneratingVerdict && !compareResult.isTranslatingVerdict,
                             border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -817,19 +968,167 @@ private fun TierSectionCard(
 }
 
 @Composable
+private fun UpcomingScheduledMatchCard(
+    fixture: FixtureSummary,
+    language: AppLanguage,
+    oddsFormat: OddsFormat,
+    onOpenMatch: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val ext = GoalBinThemeDefaults.colors
+
+    GoalBinCard(accentBorderColor = ext.positive.copy(alpha = 0.65f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.EventAvailable,
+                    contentDescription = s.extras.upcomingMatchFoundBadge,
+                    tint = ext.positive,
+                    modifier = Modifier.size(18.dp)
+                )
+                StatusPill(s.extras.upcomingMatchFoundBadge, ext.positiveContainer, ext.positive)
+            }
+            StatusPill(fixture.leagueName, ext.infoContainer, ext.info)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TeamBadge(fixture.homeTeam.name, fixture.homeTeam.logoUrl, 36)
+                Text(
+                    text = fixture.homeTeam.name,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) {
+                val scoreText = if (fixture.homeScore != null && fixture.awayScore != null) {
+                    "${LocalizedFormatter.formatInt(fixture.homeScore, language)} - ${LocalizedFormatter.formatInt(fixture.awayScore, language)}"
+                } else {
+                    s.vsLabel
+                }
+                Text(
+                    text = scoreText,
+                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                    color = ext.positive
+                )
+                Text(
+                    text = LocalizedFormatter.formatDateTime(fixture.kickoffUtc, language),
+                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                if (!fixture.venue.isNullOrBlank()) {
+                    Text(
+                        text = fixture.venue,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TeamBadge(fixture.awayTeam.name, fixture.awayTeam.logoUrl, 36)
+                Text(
+                    text = fixture.awayTeam.name,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (fixture.homeBookOdds != null || fixture.drawBookOdds != null || fixture.awayBookOdds != null) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                StatusPill("1: ${LocalizedFormatter.formatOdds(fixture.homeBookOdds, oddsFormat, language)}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)
+                StatusPill("X: ${LocalizedFormatter.formatOdds(fixture.drawBookOdds, oddsFormat, language)}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)
+                StatusPill("2: ${LocalizedFormatter.formatOdds(fixture.awayBookOdds, oddsFormat, language)}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = onOpenMatch,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("compare_open_upcoming_btn"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ext.positiveContainer,
+                contentColor = ext.positive
+            )
+        ) {
+            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = s.extras.openFullMatchDetail,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+    }
+}
+
+@Composable
 private fun TeamPickerDialog(
     title: String,
     teams: List<CompareTeamOption>,
+    leagues: List<Pair<String, String>>,
+    isLoadingAllTeams: Boolean,
     onSelect: (CompareTeamOption) -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
     var query by remember { mutableStateOf("") }
-    val filtered = remember(teams, query) {
+    var selectedLeagueSlug by remember { mutableStateOf<String?>(null) }
+    val filtered = remember(teams, query, selectedLeagueSlug) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) teams
-        else teams.filter { it.name.lowercase().contains(q) || it.leagueName.lowercase().contains(q) }
+        teams.filter { team ->
+            val leagueOk = selectedLeagueSlug == null || team.leagueSlug == selectedLeagueSlug
+            val queryOk = q.isEmpty() ||
+                team.name.lowercase().contains(q) ||
+                team.shortName.lowercase().contains(q) ||
+                team.leagueName.lowercase().contains(q)
+            leagueOk && queryOk
+        }
     }
 
     Dialog(
@@ -882,6 +1181,85 @@ private fun TeamPickerDialog(
                         .fillMaxWidth()
                         .testTag("team_picker_search")
                 )
+
+                if (isLoadingAllTeams) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = ext.positive
+                        )
+                        Text(
+                            text = s.extras.loadingAllTeamsNotice,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textMuted
+                        )
+                    }
+                }
+
+                if (leagues.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp)
+                    ) {
+                        item(key = "all_leagues") {
+                            val active = selectedLeagueSlug == null
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (active) ext.positive else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (active) ext.positive else ext.border),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { selectedLeagueSlug = null }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = s.extras.allLeaguesChip,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        items(leagues, key = { it.first }) { (slug, name) ->
+                            val active = selectedLeagueSlug == slug
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (active) ext.positive else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (active) ext.positive else ext.border),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { selectedLeagueSlug = if (active) null else slug }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Custom team entry option if query doesn't match an exact club name
                 val trimmed = query.trim()

@@ -61,6 +61,7 @@ import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
+import com.example.core.i18n.OddsFormat
 import com.example.domain.model.BettingSlip
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
@@ -75,6 +76,8 @@ import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StadiumRadarOverlay
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
+import com.example.ui.components.TeamLogoPair
+import com.example.ui.components.findTeamLogos
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import kotlin.math.roundToInt
@@ -399,7 +402,13 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(latestSlipsByTier, key = { it.id }) { slip ->
-                        SlipPreviewCard(slip = slip, language = lang, onClick = onNavigateToSlips)
+                        SlipPreviewCard(
+                            slip = slip,
+                            fixtures = state.fixtures,
+                            language = lang,
+                            onClick = onNavigateToSlips,
+                            modifier = Modifier.animateItem()
+                        )
                     }
                 }
             }
@@ -411,7 +420,11 @@ fun HomeScreen(
                 SectionHeader(title = s.liveNow, actionLabel = s.viewAll, onAction = onNavigateToMatches)
             }
             items(liveFixtures.take(3), key = { "live_${it.id}" }) { f ->
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .animateItem()
+                ) {
                     CompactLiveMatchRow(
                         fixture = f,
                         language = lang,
@@ -440,19 +453,22 @@ fun HomeScreen(
         } else {
             items(state.topOpportunities.take(5), key = { "${it.fixtureId}_${it.marketKey}_${it.selectionKey}" }) { opp ->
                 val matchedFixture = state.fixtures.firstOrNull { it.id == opp.fixtureId }
+                val (homeLogo, awayLogo) = findTeamLogos(state.fixtures, opp.fixtureId, opp.homeTeam, opp.awayTeam)
                 OpportunityCard(
                     market = opp,
-                    homeLogoUrl = matchedFixture?.homeTeam?.logoUrl,
-                    awayLogoUrl = matchedFixture?.awayTeam?.logoUrl,
+                    homeLogoUrl = homeLogo,
+                    awayLogoUrl = awayLogo,
                     language = lang,
+                    oddsFormat = state.settings.oddsFormat,
                     onClick = {
                         matchedFixture?.let(onOpenFixture)
-                    }
+                    },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
-        // Football Intelligence News (compact horizontal editorial cards)
+        // Football Intelligence News (vertical stacked cards with richer text)
         if (state.news.isNotEmpty()) {
             item {
                 Row(
@@ -468,52 +484,77 @@ fun HomeScreen(
                     }
                 }
             }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(state.news.take(6), key = { it.id }) { article ->
-                        val trTitle = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_t_${article.id}"] else null
-                        val trSummary = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_s_${article.id}"] else null
-                        val isTranslated = trTitle != null || trSummary != null
-                        GoalBinCard(
-                            modifier = Modifier.width(248.dp),
-                            onClick = {
-                                if (article.sourceUrl.isNotBlank()) {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.sourceUrl)))
-                                    }
-                                }
+            items(state.news.take(8), key = { "news_${it.id}" }) { article ->
+                val trTitle = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_t_${article.id}"] else null
+                val trSummary = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_s_${article.id}"] else null
+                val isTranslated = trTitle != null || trSummary != null
+                val shownTitle = trTitle ?: article.title
+                val shownSummary = (trSummary ?: article.summary).trim()
+                GoalBinCard(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .animateItem(),
+                    accentBorderColor = ext.border,
+                    onClick = {
+                        if (article.sourceUrl.isNotBlank()) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.sourceUrl)))
                             }
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    StatusPill(article.sourceName, ext.positiveContainer, ext.positive)
-                                    if (isTranslated) {
-                                        StatusPill(s.aiTranslatedBadge, ext.modelContainer, ext.modelAccent)
-                                    }
-                                }
-                                Icon(
-                                    Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = article.sourceName,
-                                    tint = ext.textMuted,
-                                    modifier = Modifier.size(14.dp)
+                            StatusPill(article.sourceName, ext.positiveContainer, ext.positive)
+                            if (isTranslated) {
+                                StatusPill(s.aiTranslatedBadge, ext.modelContainer, ext.modelAccent)
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (article.publishedAtUtc > 0L) {
+                                Text(
+                                    text = LocalizedFormatter.formatDateTime(article.publishedAtUtc, lang),
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                                    color = ext.textMuted,
+                                    maxLines = 1
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = trTitle ?: article.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = article.sourceName,
+                                tint = ext.textMuted,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = shownTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (shownSummary.isNotBlank() && shownSummary != shownTitle) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = shownSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -590,26 +631,33 @@ private fun CompactLiveMatchRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = fixture.homeTeam.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${fixture.country} · ${fixture.sourceProvider}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ext.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier.weight(1.25f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TeamBadge(fixture.homeTeam.name, fixture.homeTeam.logoUrl, 26)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = fixture.homeTeam.name,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${fixture.country} · ${fixture.sourceProvider}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 6.dp)
             ) {
                 Text(
                     text = "${LocalizedFormatter.formatInt(fixture.homeScore ?: 0, language)} : ${LocalizedFormatter.formatInt(fixture.awayScore ?: 0, language)}",
@@ -622,37 +670,44 @@ private fun CompactLiveMatchRow(
                 )
             }
 
-            Column(
-                modifier = Modifier.weight(1.2f),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                modifier = Modifier.weight(1.25f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
             ) {
-                Text(
-                    text = fixture.awayTeam.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    LinearProgressIndicator(
-                        progress = { homeProbShare },
-                        modifier = Modifier
-                            .width(56.dp)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(50)),
-                        color = ext.positive,
-                        trackColor = ext.borderSubtle
-                    )
                     Text(
-                        text = "${(homeProbShare * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+                        text = fixture.awayTeam.name,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { homeProbShare },
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = ext.positive,
+                            trackColor = ext.borderSubtle
+                        )
+                        Text(
+                            text = "${(homeProbShare * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+                        )
+                    }
                 }
+                TeamBadge(fixture.awayTeam.name, fixture.awayTeam.logoUrl, 26)
             }
         }
     }
@@ -702,8 +757,10 @@ private fun SectionHeader(
 @Composable
 private fun SlipPreviewCard(
     slip: BettingSlip,
+    fixtures: List<FixtureSummary>,
     language: AppLanguage,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -713,8 +770,8 @@ private fun SlipPreviewCard(
         SlipTier.RISKY -> Triple(s.slipRisky, ext.warning, Icons.Default.Bolt)
     }
     GoalBinCard(
-        modifier = Modifier
-            .width(172.dp)
+        modifier = modifier
+            .width(178.dp)
             .testTag("home_slip_${slip.tier.name.lowercase()}"),
         accentBorderColor = accent.copy(alpha = 0.45f),
         onClick = onClick
@@ -739,6 +796,25 @@ private fun SlipPreviewCard(
         if (slip.isNoBet) {
             StatusPill(s.noBetTitle, ext.warningContainer, ext.warning)
         } else {
+            val leadSel = slip.selections.firstOrNull()
+            if (leadSel != null) {
+                val (hLogo, aLogo) = findTeamLogos(fixtures, leadSel.fixtureId, leadSel.homeTeam, leadSel.awayTeam)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TeamLogoPair(leadSel.homeTeam, hLogo, leadSel.awayTeam, aLogo, sizeDp = 18)
+                    Text(
+                        text = "${leadSel.homeTeam} - ${leadSel.awayTeam}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             Text(
                 text = "@ ${slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—"}",
                 style = MaterialTheme.typography.titleLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
@@ -762,7 +838,9 @@ private fun OpportunityCard(
     homeLogoUrl: String?,
     awayLogoUrl: String?,
     language: AppLanguage,
-    onClick: () -> Unit
+    oddsFormat: OddsFormat,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -771,8 +849,11 @@ private fun OpportunityCard(
         market.valueScore >= 60 -> ext.info
         else -> ext.warning
     }
+    val displayOdds = market.bookmakerOdds ?: market.fairOdds
+    val oddsLabel = if (market.bookmakerOdds != null) s.bookmakerOdds else s.fairShort
+
     GoalBinCard(
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = modifier.padding(horizontal = 16.dp),
         accentBorderColor = accent.copy(alpha = 0.32f),
         onClick = onClick
     ) {
@@ -786,13 +867,7 @@ private fun OpportunityCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    TeamBadge(market.homeTeam, homeLogoUrl, 26)
-                    TeamBadge(market.awayTeam, awayLogoUrl, 26)
-                }
+                TeamLogoPair(market.homeTeam, homeLogoUrl, market.awayTeam, awayLogoUrl, 26)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "${market.homeTeam} ${s.vsLabel} ${market.awayTeam}",
@@ -826,13 +901,21 @@ private fun OpportunityCard(
                 containerColor = accent.copy(alpha = 0.16f),
                 contentColor = accent
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.End) {
                     Text(s.estProb, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                     Text(
                         LocalizedFormatter.formatPercent(market.estimatedProbability * 100, language),
                         style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle),
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(oddsLabel, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+                    Text(
+                        LocalizedFormatter.formatOdds(displayOdds, oddsFormat, language),
+                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                        color = ext.info
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {

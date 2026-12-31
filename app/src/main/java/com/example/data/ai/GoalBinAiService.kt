@@ -104,6 +104,18 @@ class GoalBinAiService {
         )
     }
 
+    private val translatorSystemPrompt = content {
+        text(
+            "You are a professional, faithful sports analytics translator. " +
+                "Your ONLY job is to translate every piece of provided text accurately and naturally into the EXACT requested target language. " +
+                "STRICT RULES: " +
+                "1. Translate ALL prose, headings, bullet points, and recommendations into the target language script (Persian/Arabic script for Persian and Kurdish Sorani; Latin script for English). " +
+                "2. NEVER leave sentences untranslated in the source language. " +
+                "3. Preserve numbers, percentages, decimal odds, club/player names, and standard abbreviations (xG, BTTS, 1X2, DNB, EV, FT, HT). " +
+                "4. Do NOT add commentary, analysis, or explanations."
+        )
+    }
+
     private val primaryReportModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL_NAME,
@@ -133,6 +145,38 @@ class GoalBinAiService {
             modelName = FALLBACK_MODEL_NAME,
             generationConfig = chatConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemPrompt
+        )
+    }
+
+    private val primaryReportTranslatorModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = reportConfig(ThinkingLevel.LOW),
+            systemInstruction = translatorSystemPrompt
+        )
+    }
+
+    private val fallbackReportTranslatorModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = reportConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = translatorSystemPrompt
+        )
+    }
+
+    private val primaryPlainTranslatorModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = chatConfig(ThinkingLevel.LOW),
+            systemInstruction = translatorSystemPrompt
+        )
+    }
+
+    private val fallbackPlainTranslatorModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = chatConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = translatorSystemPrompt
         )
     }
 
@@ -478,72 +522,237 @@ USER QUESTION: $userQuestion
         )
     }
 
+    private val fallbackTranslationModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = translationSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are a precise sports journalism and football analytics translator. " +
+                        "Translate every provided text accurately and naturally into the requested target language. " +
+                        "Keep team names, player names, numbers, acronyms (xG, BTTS, 1X2, DNB, FT, HT), and exact IDs intact. " +
+                        "Do NOT summarize, invent details, or add commentary."
+                )
+            }
+        )
+    }
+
+    private fun extractJsonObject(raw: String): JSONObject {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        val jsonStr = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+        return JSONObject(jsonStr)
+    }
+
+    private fun countArabicScript(text: String): Int =
+        text.count {
+            it in '\u0600'..'\u06FF' ||
+                it in '\u0750'..'\u077F' ||
+                it in '\uFB50'..'\uFDFF' ||
+                it in '\uFE70'..'\uFEFF'
+        }
+
+    private fun countLatinLetters(text: String): Int =
+        text.count { it in 'a'..'z' || it in 'A'..'Z' }
+
+    private fun isLikelyInTargetLanguage(
+        source: String,
+        translated: String,
+        target: AppLanguage
+    ): Boolean {
+        val dst = translated.trim()
+        if (dst.isBlank()) return false
+        val src = source.trim()
+        val srcArabic = countArabicScript(src)
+        val dstArabic = countArabicScript(dst)
+        val srcLatin = countLatinLetters(src)
+        val dstLatin = countLatinLetters(dst)
+
+        return when (target) {
+            AppLanguage.PERSIAN, AppLanguage.SORANI -> {
+                when {
+                    // Short acronyms / numbers only (e.g. "xG", "BTTS", "1X2")
+                    srcLatin < 5 && srcArabic == 0 -> true
+                    // Source is English/Latin prose -> must actually produce Persian/Arabic script
+                    srcLatin >= 10 && srcArabic < 4 -> dstArabic >= 4 && dstLatin < srcLatin
+                    // Mixed/short Latin -> require at least some Arabic/Persian script
+                    srcLatin >= 5 && srcArabic == 0 -> dstArabic >= 2
+                    // Source already contains Arabic/Persian script -> accept if script is still Arabic/Persian
+                    else -> dstArabic > 0
+                }
+            }
+            AppLanguage.ENGLISH -> {
+                when {
+                    srcArabic >= 8 -> dstLatin >= 6 && dstArabic <= (srcArabic / 2)
+                    srcArabic >= 3 -> dstLatin >= 2 && dstArabic < srcArabic
+                    else -> dstLatin > 0 || srcLatin == 0
+                }
+            }
+        }
+    }
+
+    private fun targetLanguageLabel(targetLanguage: AppLanguage): String = when (targetLanguage) {
+        AppLanguage.PERSIAN -> "Persian (Farsi, using Persian/Arabic script)"
+        AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
+        AppLanguage.ENGLISH -> "English (Latin script)"
+    }
+
+    private suspend fun streamText(model: GenerativeModel, prompt: String): String {
+        val sb = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            sb.append(chunk.text.orEmpty())
+        }
+        return sb.toString().trim()
+    }
+
+    suspend fun translatePlainText(
+        text: String,
+        targetLanguage: AppLanguage
+    ): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        val langName = targetLanguageLabel(targetLanguage)
+        val prompt = """
+TARGET LANGUAGE: $langName
+Translate the text below strictly into $langName.
+Preserve team names, numbers, percentages, decimal odds, and standard acronyms (xG, BTTS, 1X2, DNB, EV).
+Do NOT leave English sentences when translating to Persian or Kurdish Sorani.
+Return ONLY the translated text without quotes, labels, or commentary.
+
+TEXT:
+$trimmed
+
+OUTPUT LANGUAGE: $langName
+        """.trimIndent()
+
+        val candidates = listOf(
+            primaryPlainTranslatorModel to PRIMARY_MODEL_NAME,
+            fallbackPlainTranslatorModel to FALLBACK_MODEL_NAME
+        )
+        var lastError: Exception? = null
+        for ((index, pair) in candidates.withIndex()) {
+            val (model, modelName) = pair
+            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            try {
+                val result = withTimeout(timeoutMs) { streamText(model, prompt) }
+                if (isLikelyInTargetLanguage(trimmed, result, targetLanguage)) {
+                    return result
+                }
+                Log.w(TAG, "Plain translation from $modelName was not in ${targetLanguage.code}; retrying next model")
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Plain translation timed out on $modelName", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientFailure(e) && index == 0) throw e
+                lastError = e
+                Log.w(TAG, "Plain translation failed on $modelName", e)
+            }
+        }
+        throw lastError ?: IllegalStateException("Translation did not produce $langName text.")
+    }
+
     suspend fun translateTexts(
         items: Map<String, String>,
         targetLanguage: AppLanguage
     ): Map<String, String> {
         if (items.isEmpty()) return emptyMap()
-        val langName = when (targetLanguage) {
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani (standard Sorani Arabic script)"
-            AppLanguage.ENGLISH -> "English"
-        }
-        val payload = org.json.JSONArray()
-        items.entries.take(24).forEach { (id, text) ->
-            payload.put(
-                JSONObject()
-                    .put("id", id)
-                    .put("text", text)
-            )
-        }
-        val prompt = """
-Translate every item's "text" field strictly into $langName. Return the exact same "id" for each item. If an item is already in $langName, keep it clean and natural in $langName.
+        val langName = targetLanguageLabel(targetLanguage)
+        val batchItems = items.entries.take(24).associate { it.key to it.value }
+
+        suspend fun runBatch(
+            model: GenerativeModel,
+            modelName: String,
+            timeoutMs: Long,
+            subset: Map<String, String>
+        ): Map<String, String> {
+            val payload = org.json.JSONArray()
+            subset.forEach { (id, text) ->
+                payload.put(
+                    JSONObject()
+                        .put("id", id)
+                        .put("text", text)
+                )
+            }
+            val prompt = """
+TARGET LANGUAGE: $langName
+Translate every item's "text" field strictly into $langName.
+Return the exact same "id" for each item.
+NEVER copy the source English text untranslated when target is Persian or Kurdish Sorani.
 
 INPUT:
 $payload
-        """.trimIndent()
 
-        return try {
-            val rawJson = withTimeout(20_000L) {
-                val sb = StringBuilder()
-                translationModel.generateContentStream(prompt).collect { chunk ->
-                    sb.append(chunk.text.orEmpty())
-                }
-                sb.toString()
-            }
+OUTPUT LANGUAGE: $langName
+            """.trimIndent()
+            val rawJson = withTimeout(timeoutMs) { streamText(model, prompt) }
             if (rawJson.isBlank()) return emptyMap()
-            val arr = JSONObject(rawJson).optJSONArray("translations") ?: return emptyMap()
-            buildMap {
+            val arr = extractJsonObject(rawJson).optJSONArray("translations") ?: return emptyMap()
+            return buildMap {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id")
-                    val txt = obj.optString("text")
-                    if (id.isNotBlank() && txt.isNotBlank() && items.containsKey(id)) {
+                    val txt = obj.optString("text").trim()
+                    val src = subset[id] ?: continue
+                    if (id.isNotBlank() && isLikelyInTargetLanguage(src, txt, targetLanguage)) {
                         put(id, txt)
+                    } else if (id.isNotBlank() && txt.isNotBlank()) {
+                        Log.w(TAG, "Batch translation ($modelName) rejected untranslated item id=$id for ${targetLanguage.code}")
                     }
                 }
             }
+        }
+
+        val collected = mutableMapOf<String, String>()
+        try {
+            collected.putAll(runBatch(translationModel, FALLBACK_MODEL_NAME, PRIMARY_TIMEOUT_MS, batchItems))
         } catch (e: TimeoutCancellationException) {
-            Log.w(TAG, "Batch translation timed out", e)
-            emptyMap()
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary batch translation timed out", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Batch translation failed", e)
-            emptyMap()
+            Log.w(TAG, "Primary batch translation failed", e)
         }
+
+        val remaining = batchItems.filterKeys { !collected.containsKey(it) }
+        if (remaining.isNotEmpty()) {
+            try {
+                collected.putAll(runBatch(fallbackTranslationModel, PRIMARY_MODEL_NAME, FALLBACK_TIMEOUT_MS, remaining))
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Fallback batch translation timed out", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Fallback batch translation failed", e)
+            }
+        }
+        return collected
     }
 
     suspend fun translateAiReport(
         report: AiReportOutput,
-        targetLanguage: AppLanguage
+        targetLanguage: AppLanguage,
+        force: Boolean = false
     ): AiReportOutput {
-        if (report.languageCode == targetLanguage.code) return report
-        val langName = when (targetLanguage) {
-            AppLanguage.ENGLISH -> "English"
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
-        }
+        if (!force && report.languageCode == targetLanguage.code) return report
+        val langName = targetLanguageLabel(targetLanguage)
         val sourceJson = JSONObject()
             .put("recommendation", report.recommendation)
             .put("summary", report.summary)
@@ -556,60 +765,93 @@ $payload
             .put("marketsToAvoid", org.json.JSONArray(report.marketsToAvoid))
             .put("conclusion", report.conclusion)
 
+        val sourceProse = buildString {
+            append(report.recommendation).append(' ')
+            append(report.summary).append(' ')
+            append(report.tacticalAnalysis).append(' ')
+            append(report.conclusion)
+        }
+
         val prompt = """
-Translate this entire structured football analytics JSON report accurately and naturally into $langName.
-Preserve every number, percentage, decimal odds, team name, player name, and standard acronym (xG, BTTS, 1X2, DNB, EV, LOW, MEDIUM, HIGH).
-Do NOT add, remove, or invent any analytical claims.
+TARGET LANGUAGE: $langName
+Translate ALL text values inside this structured football analytics JSON report accurately and naturally into $langName.
+Keep the exact same JSON keys.
+Preserve every number, percentage, decimal odds, team name, player name, and standard acronym (xG, BTTS, 1X2, DNB, EV).
+NEVER leave sentences untranslated in the original language.
 
 SOURCE REPORT JSON:
 $sourceJson
+
+OUTPUT LANGUAGE: $langName
         """.trimIndent()
 
-        val (rawJson, modelUsed) = runWithFallback(fallbackReportModel, fallbackReportModel) { model, modelName ->
-            val sb = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                sb.append(chunk.text.orEmpty())
+        fun parseTranslated(rawJson: String, modelUsed: String): AiReportOutput? {
+            if (rawJson.isBlank()) return null
+            val json = extractJsonObject(rawJson)
+            fun arrList(key: String, fallback: List<String>): List<String> {
+                val arr = json.optJSONArray(key) ?: return fallback
+                val out = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+                return if (out.isNotEmpty()) out else fallback
             }
-            sb.toString() to modelName
+            val rec = json.optString("recommendation").trim()
+            val sum = json.optString("summary").trim()
+            val tac = json.optString("tacticalAnalysis").trim()
+            val conc = json.optString("conclusion").trim()
+            val translatedProse = "$rec $sum $tac $conc"
+            if (!isLikelyInTargetLanguage(sourceProse, translatedProse, targetLanguage)) {
+                Log.w(TAG, "Report translation from $modelUsed did not pass target-language validation for ${targetLanguage.code}")
+                return null
+            }
+            return report.copy(
+                recommendation = rec.ifBlank { report.recommendation },
+                summary = sum.ifBlank { report.summary },
+                tacticalAnalysis = tac.ifBlank { report.tacticalAnalysis },
+                supportingArguments = arrList("supportingArguments", report.supportingArguments),
+                counterArguments = arrList("counterArguments", report.counterArguments),
+                missingInformation = arrList("missingInformation", report.missingInformation),
+                confidenceExplanation = json.optString("confidenceExplanation").trim().ifBlank { report.confidenceExplanation },
+                riskClassification = json.optString("riskClassification").trim().ifBlank { report.riskClassification },
+                marketsToAvoid = arrList("marketsToAvoid", report.marketsToAvoid),
+                conclusion = conc.ifBlank { report.conclusion },
+                languageCode = targetLanguage.code,
+                modelUsed = if (report.modelUsed.contains("→")) "${report.modelUsed.substringBefore("→").trim()} → $modelUsed" else "${report.modelUsed} → $modelUsed"
+            )
         }
 
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("AI returned an empty translated report.")
-        }
-
-        val json = JSONObject(rawJson)
-        fun arrList(key: String, fallback: List<String>): List<String> {
-            val arr = json.optJSONArray(key) ?: return fallback
-            val out = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
-            return if (out.isNotEmpty()) out else fallback
-        }
-
-        return report.copy(
-            recommendation = json.optString("recommendation").ifBlank { report.recommendation },
-            summary = json.optString("summary").ifBlank { report.summary },
-            tacticalAnalysis = json.optString("tacticalAnalysis").ifBlank { report.tacticalAnalysis },
-            supportingArguments = arrList("supportingArguments", report.supportingArguments),
-            counterArguments = arrList("counterArguments", report.counterArguments),
-            missingInformation = arrList("missingInformation", report.missingInformation),
-            confidenceExplanation = json.optString("confidenceExplanation").ifBlank { report.confidenceExplanation },
-            riskClassification = json.optString("riskClassification").ifBlank { report.riskClassification },
-            marketsToAvoid = arrList("marketsToAvoid", report.marketsToAvoid),
-            conclusion = json.optString("conclusion").ifBlank { report.conclusion },
-            languageCode = targetLanguage.code,
-            modelUsed = "${report.modelUsed} → $modelUsed"
+        val candidates = listOf(
+            primaryReportTranslatorModel to PRIMARY_MODEL_NAME,
+            fallbackReportTranslatorModel to FALLBACK_MODEL_NAME
         )
+        var lastError: Exception? = null
+        for ((index, pair) in candidates.withIndex()) {
+            val (model, modelName) = pair
+            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            try {
+                val rawJson = withTimeout(timeoutMs) { streamText(model, prompt) }
+                val parsed = parseTranslated(rawJson, modelName)
+                if (parsed != null) return parsed
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Report translation timed out on $modelName", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientFailure(e) && index == 0) throw e
+                lastError = e
+                Log.w(TAG, "Report translation failed on $modelName", e)
+            }
+        }
+        throw lastError ?: IllegalStateException("Translation did not return valid $langName text.")
     }
 
     suspend fun translate15MarketOutput(
         output: AiFifteenMarketOutput,
-        targetLanguage: AppLanguage
+        targetLanguage: AppLanguage,
+        force: Boolean = false
     ): AiFifteenMarketOutput {
-        if (output.languageCode == targetLanguage.code) return output
-        val langName = when (targetLanguage) {
-            AppLanguage.ENGLISH -> "English"
-            AppLanguage.PERSIAN -> "Persian (Farsi)"
-            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
-        }
+        if (!force && output.languageCode == targetLanguage.code) return output
+        val langName = targetLanguageLabel(targetLanguage)
         val items = linkedMapOf<String, String>()
         if (output.overview.isNotBlank()) items["ov"] = output.overview
         output.markets.forEachIndexed { idx, m ->

@@ -257,13 +257,15 @@ fun MatchesScreen(
                     }
                 } else {
                     items(fixtures, key = { it.id }) { fixture ->
-                        FixtureRowCard(
-                            fixture = fixture,
-                            language = lang,
-                            oddsFormat = state.settings.oddsFormat,
-                            onClick = { onOpenFixture(fixture) },
-                            onToggleFavorite = { onToggleFavorite(fixture) }
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            FixtureRowCard(
+                                fixture = fixture,
+                                language = lang,
+                                oddsFormat = state.settings.oddsFormat,
+                                onClick = { onOpenFixture(fixture) },
+                                onToggleFavorite = { onToggleFavorite(fixture) }
+                            )
+                        }
                     }
                     item { Spacer(Modifier.height(92.dp)) }
                 }

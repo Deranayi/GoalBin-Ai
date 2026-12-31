@@ -70,6 +70,7 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
 import com.example.domain.model.BettingSlip
+import com.example.domain.model.FixtureSummary
 import com.example.domain.model.SelectionSettlement
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
@@ -80,6 +81,8 @@ import com.example.ui.components.GoalBinCard
 import com.example.ui.components.IsometricPitchEmptyState
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TeamLogoPair
+import com.example.ui.components.findTeamLogos
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 
@@ -230,11 +233,13 @@ fun SlipsScreen(
 
                     FullSlipCard(
                         slip = slip,
+                        fixtures = state.fixtures,
                         language = lang,
                         oddsFormat = oddsFormat,
                         translatedTexts = state.translatedTexts,
                         collapsible = isArchive,
                         expanded = isExpanded,
+                        modifier = Modifier.animateItem(),
                         onToggleExpand = {
                             expandedArchiveIds = if (isExpanded) {
                                 expandedArchiveIds - slip.id
@@ -308,11 +313,13 @@ fun SlipsScreen(
 @Composable
 private fun FullSlipCard(
     slip: BettingSlip,
+    fixtures: List<FixtureSummary>,
     language: AppLanguage,
     oddsFormat: OddsFormat,
     translatedTexts: Map<String, String>,
     collapsible: Boolean,
     expanded: Boolean,
+    modifier: Modifier = Modifier,
     onToggleExpand: () -> Unit,
     onTrack: () -> Unit,
     onUntrack: () -> Unit,
@@ -341,7 +348,7 @@ private fun FullSlipCard(
         )
     )
 
-    GoalBinCard(accentBorderBrush = gradientBorder) {
+    GoalBinCard(modifier = modifier, accentBorderBrush = gradientBorder) {
         // Card Header (tappable in Archive mode to collapse/compare)
         Row(
             modifier = Modifier
@@ -460,13 +467,21 @@ private fun FullSlipCard(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        "${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    val (hLogo, aLogo) = findTeamLogos(fixtures, sel.fixtureId, sel.homeTeam, sel.awayTeam)
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        TeamLogoPair(sel.homeTeam, hLogo, sel.awayTeam, aLogo, sizeDp = 22)
+                                        Text(
+                                            "${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                     Spacer(Modifier.width(8.dp))
                                     RiskBadge(sel.riskLevel)
                                 }

@@ -156,6 +156,27 @@ class GoalBinRepository(
     suspend fun getLeagueStandings(leagueSlug: String, forceRefresh: Boolean = false) =
         apiManager.fetchLeagueStandings(leagueSlug, forceRefresh)
 
+    suspend fun getAllLeagueTeams(forceRefresh: Boolean = false) =
+        apiManager.fetchAllLeagueTeams(forceRefresh)
+
+    suspend fun findUpcomingMatchBetween(
+        homeName: String,
+        awayName: String,
+        homeId: String,
+        awayId: String,
+        homeLeagueSlug: String,
+        awayLeagueSlug: String,
+        existingFixtures: List<FixtureSummary>
+    ) = apiManager.findUpcomingMatchBetween(
+        homeName = homeName,
+        awayName = awayName,
+        homeId = homeId,
+        awayId = awayId,
+        homeLeagueSlug = homeLeagueSlug,
+        awayLeagueSlug = awayLeagueSlug,
+        existingFixtures = existingFixtures
+    )
+
     suspend fun syncAllData(
         onPartialFixtures: suspend (Int) -> Unit = {}
     ): Result<Int> = runCatching {
