@@ -1,0 +1,94 @@
+
+name: Build Signed Android Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate or Restore Signing Key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            STORE_PASS=$(openssl rand -hex 24)
+            ALIAS_PASS=$(openssl rand -hex 24)
+            ALIAS="release"
+
+            keytool -genkeypair -v \
+              -keystore release.jks \
+              -storepass "$STORE_PASS" \
+              -keypass "$ALIAS_PASS" \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Release"
+
+            echo "NEW_KEYSTORE=$(base64 -w 0 release.jks)" >> "$GITHUB_ENV"
+            echo "NEW_STORE_PASS=$STORE_PASS" >> "$GITHUB_ENV"
+            echo "NEW_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+            echo "NEW_KEY_PASS=$ALIAS_PASS" >> "$GITHUB_ENV"
+          else
+            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+          fi
+
+      - name: Build Release APK and AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          NEW_KEYSTORE: ${{ env.NEW_KEYSTORE }}
+          NEW_STORE_PASS: ${{ env.NEW_STORE_PASS }}
+          NEW_ALIAS: ${{ env.NEW_ALIAS }}
+          NEW_KEY_PASS: ${{ env.NEW_KEY_PASS }}
+        run: |
+          STORE_PASS="${KEYSTORE_PASSWORD:-$NEW_STORE_PASS}"
+          ALIAS="${KEY_ALIAS:-$NEW_ALIAS}"
+          ALIAS_PASS="${KEY_PASSWORD:-$NEW_KEY_PASS}"
+
+          echo "storeFile=$PWD/release.jks" > signing.properties
+          echo "storePassword=$STORE_PASS" >> signing.properties
+          echo "keyAlias=$ALIAS" >> signing.properties
+          echo "keyPassword=$ALIAS_PASS" >> signing.properties
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease bundleRelease
+          else
+            gradle assembleRelease bundleRelease
+          fi
+
+      - name: Save Signing Key as Artifact
+        if: env.NEW_KEYSTORE != ''
+        run: |
+          echo "$NEW_KEYSTORE" | base64 -d > release.jks
+          
+      - name: Upload APK and AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Release
+          path: |
+            **/build/outputs/apk/release/*.apk
+            **/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
