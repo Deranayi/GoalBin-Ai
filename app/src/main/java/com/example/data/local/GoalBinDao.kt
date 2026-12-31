@@ -56,6 +56,9 @@ interface GoalBinDao {
     @Query("UPDATE predictions SET settlement = :settlement WHERE id = :id AND settlement = 'PENDING'")
     suspend fun settlePrediction(id: String, settlement: String)
 
+    @Query("DELETE FROM predictions WHERE id = :id AND settlement = 'PENDING' AND kickoffUtc > :nowUtc")
+    suspend fun deletePredictionBeforeKickoff(id: String, nowUtc: Long): Int
+
     // Slips & Selections
     @Query("SELECT * FROM slips ORDER BY dateKey DESC, version DESC, tier ASC")
     fun observeAllSlips(): Flow<List<SlipEntity>>
@@ -65,6 +68,12 @@ interface GoalBinDao {
 
     @Query("SELECT * FROM slip_selections WHERE slipId IN (:slipIds)")
     fun observeSelectionsForSlips(slipIds: List<String>): Flow<List<SlipSelectionEntity>>
+
+    @Query("SELECT * FROM slip_selections WHERE slipId IN (:slipIds)")
+    suspend fun getSelectionsForSlipIds(slipIds: List<String>): List<SlipSelectionEntity>
+
+    @Query("SELECT * FROM slip_selections WHERE settlement = 'PENDING'")
+    suspend fun getPendingSlipSelections(): List<SlipSelectionEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSlip(slip: SlipEntity)
@@ -84,6 +93,18 @@ interface GoalBinDao {
 
     @Query("UPDATE slip_selections SET settlement = :settlement WHERE id = :id")
     suspend fun updateSelectionSettlement(id: Long, settlement: String)
+
+    @Query("UPDATE slips SET isTracked = :tracked, trackedAtUtc = :trackedAtUtc, updatedAtUtc = :nowUtc WHERE id = :slipId")
+    suspend fun updateSlipTracked(slipId: String, tracked: Boolean, trackedAtUtc: Long?, nowUtc: Long)
+
+    @Query("UPDATE slips SET simulatedProfitLoss = :pnl, updatedAtUtc = :nowUtc WHERE id = :slipId")
+    suspend fun updateSlipProfitLoss(slipId: String, pnl: Double?, nowUtc: Long)
+
+    @Query("SELECT * FROM slips WHERE isTracked = 1 ORDER BY trackedAtUtc DESC, dateKey DESC")
+    fun observeTrackedSlips(): Flow<List<SlipEntity>>
+
+    @Query("SELECT * FROM slips WHERE id = :slipId LIMIT 1")
+    suspend fun getSlipById(slipId: String): SlipEntity?
 
     // Match Reports
     @Query("SELECT * FROM match_reports ORDER BY generatedAtUtc DESC")
@@ -111,4 +132,11 @@ interface GoalBinDao {
 
     @Query("DELETE FROM api_cache")
     suspend fun clearApiCache()
+
+    // AI Translations Cache
+    @Query("SELECT * FROM translations WHERE cacheKey IN (:keys) AND targetLang = :lang")
+    suspend fun getTranslations(keys: List<String>, lang: String): List<TranslationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTranslations(items: List<TranslationEntity>)
 }

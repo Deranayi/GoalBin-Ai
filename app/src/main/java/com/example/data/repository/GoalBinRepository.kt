@@ -10,6 +10,7 @@ import com.example.data.local.OddsSnapshotEntity
 import com.example.data.local.PredictionEntity
 import com.example.data.local.SlipEntity
 import com.example.data.local.SlipSelectionEntity
+import com.example.data.local.TranslationEntity
 import com.example.data.remote.FootballApiManager
 import com.example.domain.analytics.MarketScanner
 import com.example.domain.analytics.StatisticalEngine
@@ -70,7 +71,9 @@ class GoalBinRepository(
                 homeTeam = it.homeTeam,
                 awayTeam = it.awayTeam,
                 leagueName = it.leagueName,
+                marketKey = it.marketKey,
                 marketName = it.marketName,
+                selectionKey = it.selectionKey,
                 selectionLabel = it.selectionLabel,
                 originalProbability = it.originalProbability,
                 originalOdds = it.originalOdds,
@@ -131,7 +134,9 @@ class GoalBinRepository(
                 createdAtUtc = slip.createdAtUtc,
                 updatedAtUtc = slip.updatedAtUtc,
                 simulatedStake = slip.simulatedStake,
-                simulatedProfitLoss = slip.simulatedProfitLoss
+                simulatedProfitLoss = slip.simulatedProfitLoss,
+                isTracked = slip.isTracked,
+                trackedAtUtc = slip.trackedAtUtc
             )
         }
     }
@@ -141,6 +146,13 @@ class GoalBinRepository(
     }
 
     fun getProviderHealth(): List<ProviderHealth> = apiManager.getProviderHealthList()
+
+    val supportedStandingsLeagues get() = apiManager.supportedLeagues.filter {
+        it.slug !in setOf("uefa.champions", "uefa.europa", "uefa.europa.conf", "conmebol.libertadores")
+    }
+
+    suspend fun getLeagueStandings(leagueSlug: String, forceRefresh: Boolean = false) =
+        apiManager.fetchLeagueStandings(leagueSlug, forceRefresh)
 
     suspend fun syncAllData(): Result<Int> = runCatching {
         val leagues = apiManager.supportedLeagues.map {
@@ -169,8 +181,9 @@ class GoalBinRepository(
             val dailySlips = MarketScanner.generateDailySlips(analyses, now)
             dailySlips.forEach { saveSlip(it) }
 
-            // Settle any pending pre-match predictions whose fixtures are now FINISHED
+            // Settle any pending pre-match predictions and tracked slips whose fixtures are now FINISHED
             settleCompletedPredictions(fixtures)
+            settleTrackedSlips(fixtures)
         }
 
         val news = apiManager.fetchLatestNews()
@@ -199,16 +212,54 @@ class GoalBinRepository(
             h2hSummary = detail?.h2hSummary
         )
 
-        // Lock immutable pre-match prediction record when fixture hasn't started yet
-        if (fixture.status == MatchStatus.SCHEDULED) {
-            analysis.bestStatisticalPick?.let { pick ->
-                recordImmutablePrediction(fixture, pick)
-            }
-        }
         return analysis
     }
 
-    private suspend fun recordImmutablePrediction(fixture: FixtureSummary, pick: EvaluatedMarket) {
+    suspend fun trackPrediction(fixture: FixtureSummary, pick: EvaluatedMarket): Boolean {
+        if (fixture.status != MatchStatus.SCHEDULED || fixture.kickoffUtc <= System.currentTimeMillis()) {
+            return false
+        }
+        recordPrediction(fixture, pick)
+        return true
+    }
+
+    suspend fun deletePredictionBeforeKickoff(predictionId: String): Boolean {
+        val deleted = dao.deletePredictionBeforeKickoff(predictionId, System.currentTimeMillis())
+        return deleted > 0
+    }
+
+    suspend fun trackSlip(slipId: String): Boolean {
+        val existing = dao.getSlipById(slipId) ?: return false
+        if (existing.isNoBet) return false
+        val now = System.currentTimeMillis()
+        dao.updateSlipTracked(slipId, tracked = true, trackedAtUtc = now, nowUtc = now)
+        return true
+    }
+
+    suspend fun untrackSlipBeforeKickoff(slipId: String): Boolean {
+        val selections = dao.getSelectionsForSlip(slipId)
+        val now = System.currentTimeMillis()
+        val earliestKickoff = selections.minOfOrNull { it.kickoffUtc }
+        val allPending = selections.all { it.settlement == SelectionSettlement.PENDING.name }
+        if (!allPending || (earliestKickoff != null && earliestKickoff <= now)) {
+            return false
+        }
+        dao.updateSlipTracked(slipId, tracked = false, trackedAtUtc = null, nowUtc = now)
+        return true
+    }
+
+    suspend fun getCachedTranslations(keys: List<String>, langCode: String): Map<String, String> {
+        if (keys.isEmpty()) return emptyMap()
+        return dao.getTranslations(keys, langCode).associate { it.cacheKey to it.translatedText }
+    }
+
+    suspend fun saveTranslations(langCode: String, entries: Map<String, String>) {
+        if (entries.isEmpty()) return
+        val now = System.currentTimeMillis()
+        dao.upsertTranslations(entries.map { (k, v) -> TranslationEntity(k, langCode, v, now) })
+    }
+
+    private suspend fun recordPrediction(fixture: FixtureSummary, pick: EvaluatedMarket) {
         val id = "pred_${fixture.id}_${pick.marketKey}_${pick.selectionKey}"
         dao.insertPredictionImmutable(
             PredictionEntity(
@@ -293,7 +344,64 @@ class GoalBinRepository(
         }
     }
 
+    private suspend fun settleTrackedSlips(latestFixtures: List<FixtureSummary>) {
+        val byId = latestFixtures.associateBy { it.id }
+        val pendingSelections = dao.getPendingSlipSelections()
+        val affectedSlipIds = mutableSetOf<String>()
+        for (sel in pendingSelections) {
+            val f = byId[sel.fixtureId] ?: continue
+            if (f.status == MatchStatus.POSTPONED || f.status == MatchStatus.CANCELLED) {
+                dao.updateSelectionSettlement(sel.id, SelectionSettlement.VOID.name)
+                affectedSlipIds.add(sel.slipId)
+                continue
+            }
+            if (f.status != MatchStatus.FINISHED || f.homeScore == null || f.awayScore == null) continue
+            val st = evaluateSelectionOutcome(sel.marketKey, sel.selectionKey, f.homeScore, f.awayScore)
+            if (st != SelectionSettlement.PENDING) {
+                dao.updateSelectionSettlement(sel.id, st.name)
+                affectedSlipIds.add(sel.slipId)
+            }
+        }
+        if (affectedSlipIds.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val allLegs = dao.getSelectionsForSlipIds(affectedSlipIds.toList()).groupBy { it.slipId }
+            for (slipId in affectedSlipIds) {
+                val legs = allLegs[slipId].orEmpty()
+                if (legs.isEmpty()) continue
+                val anyPending = legs.any { it.settlement == SelectionSettlement.PENDING.name }
+                if (anyPending) continue
+                val slip = dao.getSlipById(slipId) ?: continue
+                val stake = slip.simulatedStake
+                val anyLost = legs.any { it.settlement == SelectionSettlement.LOST.name }
+                val activeLegs = legs.filter { it.settlement != SelectionSettlement.VOID.name }
+                val pnl = when {
+                    anyLost -> -stake
+                    activeLegs.isEmpty() -> 0.0
+                    else -> {
+                        val effectiveOdds = activeLegs.fold(1.0) { acc, l ->
+                            val legOdds = if (l.settlement == SelectionSettlement.HALF_WON.name) {
+                                (l.oddsUsed + 1.0) / 2.0
+                            } else if (l.settlement == SelectionSettlement.HALF_LOST.name) {
+                                0.5
+                            } else {
+                                l.oddsUsed
+                            }
+                            acc * legOdds
+                        }
+                        stake * (effectiveOdds - 1.0)
+                    }
+                }
+                dao.updateSlipProfitLoss(slipId, pnl, now)
+            }
+        }
+    }
+
     suspend fun saveSlip(slip: BettingSlip) {
+        val existing = dao.getSlipById(slip.id)
+        if (existing != null && existing.isTracked) {
+            // Preserve user-tracked slip selections, settlements, and combined odds intact
+            return
+        }
         val entity = SlipEntity(
             id = slip.id,
             dateKey = slip.dateKey,
@@ -306,10 +414,12 @@ class GoalBinRepository(
             noBetReason = slip.noBetReason,
             correlationWarning = slip.correlationWarning,
             versionNote = slip.versionNote,
-            createdAtUtc = slip.createdAtUtc,
+            createdAtUtc = existing?.createdAtUtc ?: slip.createdAtUtc,
             updatedAtUtc = slip.updatedAtUtc,
-            simulatedStake = slip.simulatedStake,
-            simulatedProfitLoss = slip.simulatedProfitLoss
+            simulatedStake = existing?.simulatedStake ?: slip.simulatedStake,
+            simulatedProfitLoss = existing?.simulatedProfitLoss ?: slip.simulatedProfitLoss,
+            isTracked = existing?.isTracked ?: slip.isTracked,
+            trackedAtUtc = existing?.trackedAtUtc ?: slip.trackedAtUtc
         )
         val selectionEntities = slip.selections.map { s ->
             SlipSelectionEntity(

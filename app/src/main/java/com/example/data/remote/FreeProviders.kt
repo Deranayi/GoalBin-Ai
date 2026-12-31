@@ -21,7 +21,10 @@ data class StandingsEntry(
     val losses: Int,
     val goalsFor: Int,
     val goalsAgainst: Int,
-    val points: Int
+    val points: Int,
+    val logoUrl: String? = null,
+    val shortName: String = "",
+    val note: String? = null
 )
 
 /**
@@ -78,8 +81,14 @@ object FreeFootballParsers {
                 ?.optJSONArray("entries") ?: continue
             for (i in 0 until entries.length()) {
                 val entry = entries.optJSONObject(i) ?: continue
-                val teamName = entry.optJSONObject("team")?.optString("displayName")
+                val teamObj = entry.optJSONObject("team")
+                val teamName = teamObj?.optString("displayName")
                     ?.takeIf { it.isNotBlank() } ?: continue
+                val shortName = teamObj.optString("abbreviation").orEmpty()
+                val logoUrl = teamObj.optJSONArray("logos")?.optJSONObject(0)?.optString("href")
+                    ?.takeIf { it.startsWith("https://") }
+                    ?: teamObj.optString("logo").takeIf { it.startsWith("https://") }
+                val note = entry.optJSONObject("note")?.optString("description")?.takeIf { it.isNotBlank() }
                 val statsArr = entry.optJSONArray("stats") ?: continue
                 val stats = mutableMapOf<String, Double>()
                 for (s in 0 until statsArr.length()) {
@@ -99,7 +108,10 @@ object FreeFootballParsers {
                     losses = stats["losses"]?.toInt() ?: 0,
                     goalsFor = stats["pointsFor"]?.toInt() ?: 0,
                     goalsAgainst = stats["pointsAgainst"]?.toInt() ?: 0,
-                    points = stats["points"]?.toInt() ?: 0
+                    points = stats["points"]?.toInt() ?: 0,
+                    logoUrl = logoUrl,
+                    shortName = shortName,
+                    note = note
                 )
             }
         }
@@ -211,7 +223,9 @@ object FreeFootballParsers {
                 losses = row.optInt("lost", 0),
                 goalsFor = row.optInt("goals", 0),
                 goalsAgainst = row.optInt("opponentGoals", 0),
-                points = row.optInt("points", 0)
+                points = row.optInt("points", 0),
+                logoUrl = row.optString("teamIconUrl").takeIf { it.startsWith("https://") },
+                shortName = row.optString("shortName").orEmpty()
             )
         }
         return map

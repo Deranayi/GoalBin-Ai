@@ -148,7 +148,9 @@ data class SlipEntity(
     val createdAtUtc: Long,
     val updatedAtUtc: Long,
     val simulatedStake: Double,
-    val simulatedProfitLoss: Double?
+    val simulatedProfitLoss: Double?,
+    val isTracked: Boolean = false,
+    val trackedAtUtc: Long? = null
 )
 
 @Entity(
@@ -240,4 +242,12 @@ data class NewsEntity(
     val publishedAtUtc: Long,
     val isVerifiedSource: Boolean,
     val category: String
+)
+
+@Entity(tableName = "translations")
+data class TranslationEntity(
+    @PrimaryKey val cacheKey: String,
+    val targetLang: String,
+    val translatedText: String,
+    val updatedAtUtc: Long
 )

@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +19,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WarningAmber
@@ -31,8 +40,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.export.ExportUtils
 import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.AppStrings
+import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
@@ -60,12 +72,13 @@ import com.example.domain.model.MarketCategory
 import com.example.domain.model.MatchAnalysis
 import com.example.domain.model.MatchStatus
 import com.example.ui.AiReportUiState
-import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.FormPills
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.OddsMovementChart
+import com.example.ui.components.PitchTacticalLinesOverlay
 import com.example.ui.components.ProbabilityTriBar
+import com.example.ui.components.ReliabilityArcGauge
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ScorelineGrid
 import com.example.ui.components.StatusPill
@@ -80,15 +93,22 @@ fun MatchDetailScreen(
     aiReportState: AiReportUiState,
     language: AppLanguage,
     oddsFormat: OddsFormat,
+    translatedTexts: Map<String, String> = emptyMap(),
+    isTranslating: Boolean = false,
+    trackedPredictionKeys: Set<String> = emptySet(),
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onGenerateAiReport: () -> Unit
+    onGenerateAiReport: () -> Unit,
+    onTrackMarket: (EvaluatedMarket) -> Unit = {},
+    onRemoveTrackedMarket: (String) -> Unit = {},
+    onViewLeagueStandings: (String, Set<String>) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
     val context = LocalContext.current
     val f = analysis.fixture
+    val canEditBets = f.status == MatchStatus.SCHEDULED && f.kickoffUtc > System.currentTimeMillis()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf<MarketCategory?>(null) }
@@ -111,11 +131,11 @@ fun MatchDetailScreen(
             }
             IconButton(
                 onClick = {
-                    val reportSections = buildPdfSections(analysis, (aiReportState as? AiReportUiState.Success)?.report)
+                    val reportSections = buildPdfSections(analysis, (aiReportState as? AiReportUiState.Success)?.report, s)
                     val file = ExportUtils.exportReportPdf(
                         context = context,
                         fileName = "goalbin_${f.homeTeam.shortName}_${f.awayTeam.shortName}",
-                        title = "${f.homeTeam.name} vs ${f.awayTeam.name}",
+                        title = "${f.homeTeam.name} ${s.vsLabel} ${f.awayTeam.name}",
                         subtitle = "${f.leagueName} · ${f.sourceProvider}",
                         sections = reportSections
                     )
@@ -134,83 +154,160 @@ fun MatchDetailScreen(
             }
         }
 
-        // Match Header Card
-        GoalBinCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+        // PitchIQ Tactical Scoreboard Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                            MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    )
+                )
+                .border(1.dp, ext.positive.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+        ) {
+            PitchTacticalLinesOverlay(
+                modifier = Modifier.matchParentSize(),
+                lineColor = ext.positive.copy(alpha = 0.14f)
+            )
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TeamBadge(f.homeTeam.name, f.homeTeam.logoUrl, 44)
-                    Text(f.homeTeam.name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2)
-                    FormPills(f.homeTeam.form)
-                }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TeamBadge(f.homeTeam.name, f.homeTeam.logoUrl, 44)
+                        Text(f.homeTeam.name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2)
+                        FormPills(f.homeTeam.form)
+                    }
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    when (f.status) {
-                        MatchStatus.LIVE -> LivePulseBadge(f.clockDisplay ?: s.live)
-                        MatchStatus.HALFTIME -> StatusPill(s.halftime, ext.warningContainer, ext.warning)
-                        MatchStatus.FINISHED -> StatusPill(s.fullTime, MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurfaceVariant)
-                        else -> StatusPill(LocalizedFormatter.formatLocalTime(f.kickoffUtc, language), ext.infoContainer, ext.info)
-                    }
-                    if (f.homeScore != null && f.awayScore != null) {
-                        Text(
-                            text = "${LocalizedFormatter.formatInt(f.homeScore, language)} : ${LocalizedFormatter.formatInt(f.awayScore, language)}",
-                            style = MaterialTheme.typography.headlineLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        when (f.status) {
+                            MatchStatus.LIVE -> LivePulseBadge(f.clockDisplay ?: s.live)
+                            MatchStatus.HALFTIME -> StatusPill(s.halftime, ext.warningContainer, ext.warning)
+                            MatchStatus.FINISHED -> StatusPill(s.fullTime, MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurfaceVariant)
+                            else -> StatusPill(LocalizedFormatter.formatLocalTime(f.kickoffUtc, language), ext.positiveContainer, ext.positive)
+                        }
+                        if (f.homeScore != null && f.awayScore != null) {
+                            Text(
+                                text = "${LocalizedFormatter.formatInt(f.homeScore, language)} : ${LocalizedFormatter.formatInt(f.awayScore, language)}",
+                                style = MaterialTheme.typography.displayLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold)
+                            )
+                        } else {
+                            Text(
+                                text = s.vsLabel,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = ext.textMuted
+                            )
+                        }
+                        StatusPill(
+                            text = "${s.evtXg}: ${LocalizedFormatter.formatDecimal(analysis.expectedHomeGoals, language)} - ${LocalizedFormatter.formatDecimal(analysis.expectedAwayGoals, language)}",
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            contentColor = ext.positive
                         )
-                    } else {
-                        Text(
-                            text = "VS",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = ext.textMuted
-                        )
                     }
-                    Text(
-                        text = "${s.evtXg}: ${LocalizedFormatter.formatDecimal(analysis.expectedHomeGoals, language)} - ${LocalizedFormatter.formatDecimal(analysis.expectedAwayGoals, language)}",
-                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TeamBadge(f.awayTeam.name, f.awayTeam.logoUrl, 44)
+                        Text(f.awayTeam.name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2)
+                        FormPills(f.awayTeam.form)
+                    }
+                }
+                if (isLoadingDetail) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(50)),
                         color = ext.positive
                     )
                 }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    TeamBadge(f.awayTeam.name, f.awayTeam.logoUrl, 44)
-                    Text(f.awayTeam.name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2)
-                    FormPills(f.awayTeam.form)
+                    Surface(
+                        onClick = {
+                            onViewLeagueStandings(
+                                f.leagueSlug,
+                                setOf(f.homeTeam.name, f.awayTeam.name)
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                        border = BorderStroke(1.dp, ext.positive.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("detail_view_standings_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.EmojiEvents,
+                                contentDescription = s.standings.viewStandings,
+                                tint = ext.positive,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${f.leagueName} · ${s.standings.title}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = ext.positive,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-            }
-            if (isLoadingDetail) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
 
-        PrimaryScrollableTabRow(
-            selectedTabIndex = selectedTab,
-            edgePadding = 16.dp,
-            containerColor = MaterialTheme.colorScheme.background
+        // PitchIQ Pill-Style Scrollable Tabs
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            tabs.forEachIndexed { idx, title ->
-                Tab(
-                    selected = selectedTab == idx,
-                    onClick = { selectedTab = idx },
-                    text = { Text(title, maxLines = 1) },
-                    modifier = Modifier.testTag("detail_tab_$idx")
-                )
+            itemsIndexed(tabs) { idx, title ->
+                val isSelected = selectedTab == idx
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isSelected) ext.positive else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (isSelected) ext.positive else ext.border),
+                    modifier = Modifier
+                        .testTag("detail_tab_$idx")
+                        .clip(RoundedCornerShape(50))
+                        .clickable { selectedTab = idx }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
 
@@ -223,26 +320,41 @@ fun MatchDetailScreen(
                 // 0: OVERVIEW
                 0 -> {
                     item {
-                        GoalBinCard {
-                            DualConfidenceMeters(
-                                predictionConfidence = analysis.predictionConfidence,
-                                dataConfidence = analysis.dataConfidence,
-                                language = language
-                            )
+                        GoalBinCard(accentBorderColor = ext.positive.copy(alpha = 0.25f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ReliabilityArcGauge(
+                                    label = s.predictionConfidence,
+                                    score = analysis.predictionConfidence,
+                                    accent = ext.positive,
+                                    language = language,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ReliabilityArcGauge(
+                                    label = s.dataConfidence,
+                                    score = analysis.dataConfidence,
+                                    accent = if (analysis.dataConfidence >= 65) ext.info else ext.warning,
+                                    language = language,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
+                                StatusPill(
                                     "${s.uncertainty}: σ=${LocalizedFormatter.formatDecimal(analysis.modelUncertainty, language)}",
-                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                    color = ext.textMuted
+                                    MaterialTheme.colorScheme.surface,
+                                    ext.textMuted
                                 )
-                                Text(
+                                StatusPill(
                                     "${s.sampleSize}: ${LocalizedFormatter.formatInt(analysis.sampleSizeMatches, language)} ${s.evtMatches}",
-                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                    color = ext.textMuted
+                                    MaterialTheme.colorScheme.surface,
+                                    ext.textMuted
                                 )
                             }
                         }
@@ -260,12 +372,40 @@ fun MatchDetailScreen(
                     }
                     analysis.bestStatisticalPick?.let { pick ->
                         item {
-                            HighlightPickCard(s.bestStatisticalPick, pick, language, oddsFormat, ext.positive)
+                            val key = "${f.id}_${pick.marketKey}_${pick.selectionKey}"
+                            val predId = "pred_$key"
+                            HighlightPickCard(
+                                title = s.bestStatisticalPick,
+                                market = pick,
+                                language = language,
+                                oddsFormat = oddsFormat,
+                                accent = ext.positive,
+                                homeShort = f.homeTeam.shortName,
+                                awayShort = f.awayTeam.shortName,
+                                isTracked = trackedPredictionKeys.contains(key),
+                                canEdit = canEditBets,
+                                onTrack = { onTrackMarket(pick) },
+                                onRemove = { onRemoveTrackedMarket(predId) }
+                            )
                         }
                     }
                     analysis.bestValuePick?.let { pick ->
                         item {
-                            HighlightPickCard(s.bestValuePick, pick, language, oddsFormat, ext.info)
+                            val key = "${f.id}_${pick.marketKey}_${pick.selectionKey}"
+                            val predId = "pred_$key"
+                            HighlightPickCard(
+                                title = s.bestValuePick,
+                                market = pick,
+                                language = language,
+                                oddsFormat = oddsFormat,
+                                accent = ext.info,
+                                homeShort = f.homeTeam.shortName,
+                                awayShort = f.awayTeam.shortName,
+                                isTracked = trackedPredictionKeys.contains(key),
+                                canEdit = canEditBets,
+                                onTrack = { onTrackMarket(pick) },
+                                onRemove = { onRemoveTrackedMarket(predId) }
+                            )
                         }
                     }
                     if (analysis.dataCoverageNotes.isNotEmpty()) {
@@ -277,7 +417,7 @@ fun MatchDetailScreen(
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 analysis.dataCoverageNotes.forEach { note ->
-                                    Text("• $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("• ${DynamicTextLocalizer.coverageNote(note, s)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -324,18 +464,30 @@ fun MatchDetailScreen(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        Text(ev.type, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+                                        Text(DynamicTextLocalizer.eventType(ev.type, s), style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                                     }
                                 }
                             }
                         }
                     }
                     item {
+                        val trH2h = if (language != AppLanguage.ENGLISH) translatedTexts["h2h_${f.id}"] else null
                         GoalBinCard {
-                            Text(s.headToHead, style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(s.headToHead, style = MaterialTheme.typography.titleMedium)
+                                if (trH2h != null) {
+                                    StatusPill(s.aiTranslatedBadge, ext.modelContainer, ext.modelAccent)
+                                } else if (isTranslating && language != AppLanguage.ENGLISH && !analysis.h2hSummary.isNullOrBlank()) {
+                                    StatusPill(s.translatingWithAi, ext.modelContainer, ext.modelAccent)
+                                }
+                            }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                analysis.h2hSummary ?: s.dataUnavailable,
+                                trH2h ?: analysis.h2hSummary ?: s.dataUnavailable,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -395,7 +547,19 @@ fun MatchDetailScreen(
                     }
                     val shownMarkets = analysis.markets.filter { selectedCategory == null || it.category == selectedCategory }
                     items(shownMarkets, key = { "${it.marketKey}_${it.selectionKey}" }) { m ->
-                        MarketEvaluationCard(m, language, oddsFormat)
+                        val key = "${f.id}_${m.marketKey}_${m.selectionKey}"
+                        val predId = "pred_$key"
+                        MarketEvaluationCard(
+                            m = m,
+                            language = language,
+                            oddsFormat = oddsFormat,
+                            homeShort = f.homeTeam.shortName,
+                            awayShort = f.awayTeam.shortName,
+                            isTracked = trackedPredictionKeys.contains(key),
+                            canEdit = canEditBets,
+                            onTrack = { onTrackMarket(m) },
+                            onRemove = { onRemoveTrackedMarket(predId) }
+                        )
                     }
                     if (analysis.rejectedMarkets.isNotEmpty()) {
                         item {
@@ -403,7 +567,9 @@ fun MatchDetailScreen(
                                 Text(s.evtRejectedMarkets, style = MaterialTheme.typography.titleSmall, color = ext.danger)
                                 Spacer(Modifier.height(6.dp))
                                 analysis.rejectedMarkets.forEach { (m, reason) ->
-                                    Text("• ${m.marketName} (${m.selectionLabel}): $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val mLoc = DynamicTextLocalizer.marketName(m.marketKey, m.marketName, s)
+                                    val sLoc = DynamicTextLocalizer.selectionLabel(m.marketKey, m.selectionKey, m.selectionLabel, s, f.homeTeam.shortName, f.awayTeam.shortName)
+                                    Text("• $mLoc ($sLoc): ${DynamicTextLocalizer.rejectedReason(reason, s)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -416,8 +582,8 @@ fun MatchDetailScreen(
                         GoalBinCard {
                             Text(s.tabTactical, style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(10.dp))
-                            KeyValueRow("Home Elo", LocalizedFormatter.formatInt(analysis.homeElo.toInt(), language))
-                            KeyValueRow("Away Elo", LocalizedFormatter.formatInt(analysis.awayElo.toInt(), language))
+                            KeyValueRow(s.homeElo, LocalizedFormatter.formatInt(analysis.homeElo.toInt(), language))
+                            KeyValueRow(s.awayElo, LocalizedFormatter.formatInt(analysis.awayElo.toInt(), language))
                             KeyValueRow("${s.xgAnalysis} (${s.modeledEstimate})", "${LocalizedFormatter.formatDecimal(analysis.expectedHomeGoals, language)} – ${LocalizedFormatter.formatDecimal(analysis.expectedAwayGoals, language)}")
                             KeyValueRow("${s.cornersAnalysis} (${s.modeledEstimate})", analysis.expectedTotalCorners?.let { LocalizedFormatter.formatDecimal(it, language) } ?: s.dataUnavailable)
                             KeyValueRow("${s.cardsAnalysis} (${s.modeledEstimate})", analysis.expectedTotalCards?.let { LocalizedFormatter.formatDecimal(it, language) } ?: s.dataUnavailable)
@@ -437,7 +603,7 @@ fun MatchDetailScreen(
                                 Text(s.dataUnavailable, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             } else {
                                 if (!lineup.homeFormation.isNullOrBlank() || !lineup.awayFormation.isNullOrBlank()) {
-                                    Text("Formations: ${lineup.homeFormation ?: "?"} vs ${lineup.awayFormation ?: "?"}", style = MaterialTheme.typography.titleSmall, color = ext.positive)
+                                    Text("${s.formationsLabel}: ${lineup.homeFormation ?: "?"} ${s.vsLabel} ${lineup.awayFormation ?: "?"}", style = MaterialTheme.typography.titleSmall, color = ext.positive)
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 Text(f.homeTeam.name, style = MaterialTheme.typography.titleSmall)
@@ -549,22 +715,39 @@ private fun HighlightPickCard(
     market: EvaluatedMarket,
     language: AppLanguage,
     oddsFormat: OddsFormat,
-    accent: androidx.compose.ui.graphics.Color
+    accent: androidx.compose.ui.graphics.Color,
+    homeShort: String,
+    awayShort: String,
+    isTracked: Boolean,
+    canEdit: Boolean,
+    onTrack: () -> Unit,
+    onRemove: () -> Unit
 ) {
     val s = LocalAppStrings.current
+    val ext = GoalBinThemeDefaults.colors
+    val mLoc = DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s)
+    val sLoc = DynamicTextLocalizer.selectionLabel(market.marketKey, market.selectionKey, market.selectionLabel, s, homeShort, awayShort)
     GoalBinCard {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = accent)
             RiskBadge(market.riskLevel)
         }
         Spacer(Modifier.height(6.dp))
-        Text("${market.marketName} · ${market.selectionLabel}", style = MaterialTheme.typography.titleMedium)
+        Text("$mLoc · $sLoc", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${s.estProb}: ${LocalizedFormatter.formatPercent(market.estimatedProbability * 100, language)}", style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle))
             Text("${s.fairOdds}: ${LocalizedFormatter.formatOdds(market.fairOdds, oddsFormat, language)}", style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle))
             Text("${s.valueScore}: ${LocalizedFormatter.formatInt(market.valueScore, language)}", style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle), color = accent)
         }
+        Spacer(Modifier.height(10.dp))
+        TrackBetActionRow(
+            isTracked = isTracked,
+            canEdit = canEdit,
+            tagSuffix = "highlight_${market.marketKey}_${market.selectionKey}",
+            onTrack = onTrack,
+            onRemove = onRemove
+        )
     }
 }
 
@@ -572,15 +755,23 @@ private fun HighlightPickCard(
 private fun MarketEvaluationCard(
     m: EvaluatedMarket,
     language: AppLanguage,
-    oddsFormat: OddsFormat
+    oddsFormat: OddsFormat,
+    homeShort: String,
+    awayShort: String,
+    isTracked: Boolean,
+    canEdit: Boolean,
+    onTrack: () -> Unit,
+    onRemove: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
+    val mLoc = DynamicTextLocalizer.marketName(m.marketKey, m.marketName, s)
+    val sLoc = DynamicTextLocalizer.selectionLabel(m.marketKey, m.selectionKey, m.selectionLabel, s, homeShort, awayShort)
     GoalBinCard {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(m.marketName, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                Text(m.selectionLabel, style = MaterialTheme.typography.titleSmall, color = if (m.isRecommended) ext.positive else MaterialTheme.colorScheme.onSurface)
+                Text(mLoc, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+                Text(sLoc, style = MaterialTheme.typography.titleSmall, color = if (m.isRecommended) ext.positive else MaterialTheme.colorScheme.onSurface)
             }
             RiskBadge(m.riskLevel)
         }
@@ -591,10 +782,92 @@ private fun MarketEvaluationCard(
             MetricMini(s.bookmakerOdds, LocalizedFormatter.formatOdds(m.bookmakerOdds, oddsFormat, language))
             MetricMini(s.expectedValue, m.expectedValue?.let { LocalizedFormatter.formatSignedPercent(it * 100, language) } ?: "—")
         }
-        if (m.isModeledOnly) {
-            Spacer(Modifier.height(6.dp))
-            StatusPill(s.modeledEstimate, ext.modelContainer, ext.modelAccent)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (m.isModeledOnly) {
+                StatusPill(s.modeledEstimate, ext.modelContainer, ext.modelAccent)
+            } else {
+                Spacer(Modifier.size(1.dp))
+            }
+            TrackBetCompactAction(
+                isTracked = isTracked,
+                canEdit = canEdit,
+                tagSuffix = "${m.marketKey}_${m.selectionKey}",
+                onTrack = onTrack,
+                onRemove = onRemove
+            )
         }
+    }
+}
+
+@Composable
+private fun TrackBetActionRow(
+    isTracked: Boolean,
+    canEdit: Boolean,
+    tagSuffix: String,
+    onTrack: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val ext = GoalBinThemeDefaults.colors
+    when {
+        isTracked && canEdit -> OutlinedButton(
+            onClick = onRemove,
+            modifier = Modifier.fillMaxWidth().testTag("remove_bet_$tagSuffix")
+        ) {
+            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = ext.danger)
+            Spacer(Modifier.size(6.dp))
+            Text("${s.betTracked} · ${s.removeBet}", color = ext.danger)
+        }
+        isTracked && !canEdit -> StatusPill(s.evtLockedPreMatch, ext.infoContainer, ext.info)
+        canEdit -> Button(
+            onClick = onTrack,
+            modifier = Modifier.fillMaxWidth().testTag("track_bet_$tagSuffix")
+        ) {
+            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(s.trackBet)
+        }
+        else -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = ext.textMuted)
+            Text(s.evtLockedPreMatch, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+        }
+    }
+}
+
+@Composable
+private fun TrackBetCompactAction(
+    isTracked: Boolean,
+    canEdit: Boolean,
+    tagSuffix: String,
+    onTrack: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val ext = GoalBinThemeDefaults.colors
+    when {
+        isTracked && canEdit -> OutlinedButton(
+            onClick = onRemove,
+            modifier = Modifier.testTag("remove_mkt_$tagSuffix")
+        ) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.positive)
+            Spacer(Modifier.size(4.dp))
+            Text(s.removeBet, color = ext.danger, maxLines = 1)
+        }
+        isTracked && !canEdit -> StatusPill(s.betTracked, ext.positiveContainer, ext.positive)
+        canEdit -> Button(
+            onClick = onTrack,
+            modifier = Modifier.testTag("track_mkt_$tagSuffix")
+        ) {
+            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.size(4.dp))
+            Text(s.trackBet, maxLines = 1)
+        }
+        else -> Icon(Icons.Default.Lock, contentDescription = s.evtLockedPreMatch, modifier = Modifier.size(16.dp), tint = ext.textMuted)
     }
 }
 
@@ -634,26 +907,33 @@ private fun KeyValueRow(key: String, value: String) {
     }
 }
 
-private fun buildPdfSections(analysis: MatchAnalysis, report: AiReportOutput?): List<Pair<String, List<String>>> {
+private fun buildPdfSections(
+    analysis: MatchAnalysis,
+    report: AiReportOutput?,
+    s: AppStrings
+): List<Pair<String, List<String>>> {
+    val lang = s.language
     val sections = mutableListOf<Pair<String, List<String>>>()
     sections.add(
-        "Quantitative Overview" to listOf(
-            "Expected Goals (Dixon-Coles): ${String.format("%.2f - %.2f", analysis.expectedHomeGoals, analysis.expectedAwayGoals)}",
-            "1X2 Probabilities: Home ${String.format("%.1f%%", analysis.homeWinProb * 100)} | Draw ${String.format("%.1f%%", analysis.drawProb * 100)} | Away ${String.format("%.1f%%", analysis.awayWinProb * 100)}",
-            "BTTS Yes: ${String.format("%.1f%%", analysis.bttsYesProb * 100)} | Over 2.5: ${String.format("%.1f%%", analysis.over25Prob * 100)}",
-            "Prediction Confidence: ${analysis.predictionConfidence}/100 | Data Confidence: ${analysis.dataConfidence}/100"
+        s.pdfQuantOverview to listOf(
+            "${s.xgAnalysis}: ${LocalizedFormatter.formatDecimal(analysis.expectedHomeGoals, lang)} - ${LocalizedFormatter.formatDecimal(analysis.expectedAwayGoals, lang)}",
+            "${s.mktResult}: ${s.evtHome} ${LocalizedFormatter.formatPercent(analysis.homeWinProb * 100, lang)} | ${s.evtDraw} ${LocalizedFormatter.formatPercent(analysis.drawProb * 100, lang)} | ${s.evtAway} ${LocalizedFormatter.formatPercent(analysis.awayWinProb * 100, lang)}",
+            "${s.mktBtts}: ${LocalizedFormatter.formatPercent(analysis.bttsYesProb * 100, lang)} | O2.5: ${LocalizedFormatter.formatPercent(analysis.over25Prob * 100, lang)}",
+            "${s.predictionConfidence}: ${analysis.predictionConfidence}/100 | ${s.dataConfidence}: ${analysis.dataConfidence}/100"
         )
     )
     sections.add(
-        "Top Evaluated Markets" to analysis.markets.take(8).map {
-            "${it.marketName}: ${it.selectionLabel} | Prob ${String.format("%.1f%%", it.estimatedProbability * 100)} | Fair ${String.format("%.2f", it.fairOdds)} | Score ${it.valueScore}/100"
+        s.pdfTopMarkets to analysis.markets.take(8).map {
+            val mLoc = DynamicTextLocalizer.marketName(it.marketKey, it.marketName, s)
+            val sLoc = DynamicTextLocalizer.selectionLabel(it.marketKey, it.selectionKey, it.selectionLabel, s, analysis.fixture.homeTeam.shortName, analysis.fixture.awayTeam.shortName)
+            "$mLoc: $sLoc | ${s.estProb} ${LocalizedFormatter.formatPercent(it.estimatedProbability * 100, lang)} | ${s.fairShort} ${LocalizedFormatter.formatDecimal(it.fairOdds, lang)} | ${s.valueScore} ${it.valueScore}/100"
         }
     )
     if (report != null) {
-        sections.add("Gemini AI Summary (${report.modelUsed})" to listOf(report.recommendation, report.summary, report.tacticalAnalysis))
-        sections.add("Supporting Evidence" to report.supportingArguments)
-        sections.add("Risk Factors" to report.counterArguments)
-        sections.add("Conclusion" to listOf(report.conclusion))
+        sections.add("${s.pdfSummary} (${report.modelUsed})" to listOf(report.recommendation, report.summary, report.tacticalAnalysis))
+        sections.add(s.supportingFactors to report.supportingArguments)
+        sections.add(s.counterArguments to report.counterArguments)
+        sections.add(s.pdfConclusion to listOf(report.conclusion))
     }
     return sections
 }

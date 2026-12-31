@@ -13,7 +13,10 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.AppStrings
+import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalizedFormatter
+import com.example.core.i18n.stringsFor
 import com.example.domain.model.BettingSlip
 import java.io.File
 import java.io.FileOutputStream
@@ -120,7 +123,8 @@ object ExportUtils {
     fun exportSlipImage(
         context: Context,
         slip: BettingSlip,
-        language: AppLanguage
+        language: AppLanguage,
+        strings: AppStrings = stringsFor(language)
     ): File {
         val width = 1080
         val height = 420 + (slip.selections.size.coerceAtLeast(1) * 230)
@@ -165,9 +169,9 @@ object ExportUtils {
             typeface = Typeface.DEFAULT_BOLD
         }
 
-        canvas.drawText("GOALBIN AI · DAILY ANALYTICAL SLIP", 60f, 84f, brandPaint)
-        canvas.drawText("${slip.tier.name} SLIP", 60f, 152f, titlePaint)
-        val badge = if (slip.isSimulation) "Analytical Simulation (Fair Odds)" else "Verified Market Odds"
+        canvas.drawText("GOALBIN AI · ${strings.dailyAiSlips}", 60f, 84f, brandPaint)
+        canvas.drawText("${DynamicTextLocalizer.slipTier(slip.tier, strings)}", 60f, 152f, titlePaint)
+        val badge = if (slip.isSimulation) strings.simulationBadge else strings.bookmakerReadyBadge
         canvas.drawText("$badge  •  ${slip.dateKey}", 60f, 196f, mutedPaint)
 
         var y = 240f
@@ -175,15 +179,17 @@ object ExportUtils {
             val rect = RectF(56f, y, width - 56f, y + 180f)
             canvas.drawRoundRect(rect, 24f, 24f, cardPaint)
             canvas.drawRoundRect(rect, 24f, 24f, borderPaint)
-            canvas.drawText("NO BET — Insufficient verified evidence", 92f, y + 102f, selPaint)
+            canvas.drawText(strings.noBetTitle, 92f, y + 102f, selPaint)
         } else {
             for (sel in slip.selections) {
                 val rect = RectF(56f, y, width - 56f, y + 200f)
                 canvas.drawRoundRect(rect, 24f, 24f, cardPaint)
                 canvas.drawRoundRect(rect, 24f, 24f, borderPaint)
+                val marketLoc = DynamicTextLocalizer.marketName(sel.marketKey, sel.marketName, strings)
+                val selLoc = DynamicTextLocalizer.selectionLabel(sel.marketKey, sel.selectionKey, sel.selectionLabel, strings)
                 canvas.drawText("${sel.homeTeam} vs ${sel.awayTeam}", 92f, y + 58f, selPaint)
-                canvas.drawText("${sel.leagueName} • ${sel.marketName}", 92f, y + 100f, mutedPaint)
-                canvas.drawText(sel.selectionLabel, 92f, y + 150f, valuePaint)
+                canvas.drawText("${sel.leagueName} • $marketLoc", 92f, y + 100f, mutedPaint)
+                canvas.drawText(selLoc, 92f, y + 150f, valuePaint)
                 val oddsStr = LocalizedFormatter.formatDecimal(sel.oddsUsed, language)
                 val probStr = LocalizedFormatter.formatPercent(sel.estimatedProbability * 100.0, language)
                 val rightText = "@ $oddsStr  ($probStr)"
@@ -195,8 +201,8 @@ object ExportUtils {
         val footY = height - 110f
         val oddsTotal = slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—"
         val probTotal = slip.combinedProbability?.let { LocalizedFormatter.formatPercent(it * 100.0, language) } ?: "—"
-        canvas.drawText("Combined Odds: $oddsTotal   •   Joint Prob: $probTotal", 60f, footY, valuePaint)
-        canvas.drawText("Decision-support analytics only. Not guaranteed returns.", 60f, height - 48f, mutedPaint)
+        canvas.drawText("${strings.combinedOdds}: $oddsTotal   •   ${strings.combinedProb}: $probTotal", 60f, footY, valuePaint)
+        canvas.drawText(strings.responsibleNoticeTitle, 60f, height - 48f, mutedPaint)
 
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "goalbin_${slip.tier.name.lowercase()}_${slip.dateKey}.png")

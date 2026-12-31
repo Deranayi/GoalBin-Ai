@@ -299,6 +299,98 @@ USER QUESTION: $userQuestion
         }
     }
 
+    private val translationSchema = Schema.obj(
+        properties = mapOf(
+            "translations" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "id" to Schema.string(description = "Exact input item id"),
+                        "text" to Schema.string(description = "Accurate translation in the target language")
+                    )
+                ),
+                description = "Translated items matching the input ids"
+            )
+        )
+    )
+
+    private val translationModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = translationSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are a precise sports journalism and football analytics translator. " +
+                        "Translate every provided text accurately and naturally into the requested target language. " +
+                        "Keep team names, player names, numbers, acronyms (xG, BTTS, 1X2, DNB, FT, HT), and exact IDs intact. " +
+                        "Do NOT summarize, invent details, or add commentary."
+                )
+            }
+        )
+    }
+
+    suspend fun translateTexts(
+        items: Map<String, String>,
+        targetLanguage: AppLanguage
+    ): Map<String, String> {
+        if (items.isEmpty() || targetLanguage == AppLanguage.ENGLISH) return emptyMap()
+        val langName = when (targetLanguage) {
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani (standard Sorani Arabic script)"
+            AppLanguage.ENGLISH -> return emptyMap()
+        }
+        val payload = org.json.JSONArray()
+        items.entries.take(24).forEach { (id, text) ->
+            payload.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("text", text)
+            )
+        }
+        val prompt = """
+Translate every item's "text" field strictly into $langName. Return the exact same "id" for each item.
+
+INPUT:
+$payload
+        """.trimIndent()
+
+        return try {
+            val rawJson = withTimeout(20_000L) {
+                val sb = StringBuilder()
+                translationModel.generateContentStream(prompt).collect { chunk ->
+                    sb.append(chunk.text.orEmpty())
+                }
+                sb.toString()
+            }
+            if (rawJson.isBlank()) return emptyMap()
+            val arr = JSONObject(rawJson).optJSONArray("translations") ?: return emptyMap()
+            buildMap {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val txt = obj.optString("text")
+                    if (id.isNotBlank() && txt.isNotBlank() && items.containsKey(id)) {
+                        put(id, txt)
+                    }
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "Batch translation timed out", e)
+            emptyMap()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Batch translation failed", e)
+            emptyMap()
+        }
+    }
+
     private fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
     private fun d2(v: Double): String = String.format(Locale.US, "%.2f", v)
 }

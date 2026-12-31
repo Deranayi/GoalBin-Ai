@@ -191,7 +191,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            "Requests: ${LocalizedFormatter.formatInt(p.requestsToday, settings.language)}${p.dailyLimit?.let { "/$it" } ?: ""} · ${p.capabilities.joinToString(", ")}",
+                            "${s.requestsLabel}: ${LocalizedFormatter.formatInt(p.requestsToday, settings.language)}${p.dailyLimit?.let { "/${LocalizedFormatter.formatInt(it, settings.language)}" } ?: ""} · ${p.capabilities.joinToString(", ")}",
                             style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                             color = ext.textMuted
                         )

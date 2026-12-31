@@ -25,6 +25,8 @@ import com.example.domain.model.MatchStatus
 import com.example.domain.model.NewsArticle
 import com.example.domain.model.PerformanceStats
 import com.example.domain.model.PredictionRecord
+import com.example.data.remote.StandingsEntry
+import com.example.domain.model.LeagueInfo
 import com.example.domain.model.ProviderHealth
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.ai.type.Content
@@ -65,7 +67,18 @@ data class MainUiState(
     val predictions: List<PredictionRecord> = emptyList(),
     val performanceStats: PerformanceStats = StatisticalEngine.computePerformanceStats(emptyList()),
     val savedReports: List<Pair<String, AiReportOutput>> = emptyList(),
-    val providers: List<ProviderHealth> = emptyList()
+    val providers: List<ProviderHealth> = emptyList(),
+    val translatedTexts: Map<String, String> = emptyMap(),
+    val isTranslating: Boolean = false,
+    val trackedPredictionKeys: Set<String> = emptySet(),
+    val trackedSlips: List<BettingSlip> = emptyList(),
+    val standingsLeagues: List<LeagueInfo> = emptyList(),
+    val standingsLeagueSlug: String = "eng.1",
+    val standingsRows: List<StandingsEntry> = emptyList(),
+    val isLoadingStandings: Boolean = false,
+    val standingsError: String? = null,
+    val standingsHighlightTeams: Set<String> = emptySet(),
+    val showStandingsInMatches: Boolean = false
 )
 
 class GoalBinViewModel(application: Application) : AndroidViewModel(application) {
@@ -99,6 +112,31 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     private val _isChatStreaming = MutableStateFlow(false)
     val isChatStreaming: StateFlow<Boolean> = _isChatStreaming.asStateFlow()
 
+    // Cached translations keyed by "${lang.code}|${textKey}" -> translated text
+    private val _translationCache = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _isTranslating = MutableStateFlow(false)
+    private val inFlightTranslationKeys = mutableSetOf<String>()
+
+    // League standings state
+    private val _standingsLeagueSlug = MutableStateFlow("eng.1")
+    private val _standingsRows = MutableStateFlow<List<StandingsEntry>>(emptyList())
+    private val _isLoadingStandings = MutableStateFlow(false)
+    private val _standingsError = MutableStateFlow<String?>(null)
+    private val _standingsHighlightTeams = MutableStateFlow<Set<String>>(emptySet())
+    private val _showStandingsInMatches = MutableStateFlow(false)
+
+    private val standingsCoreState = combine(
+        _standingsLeagueSlug,
+        _standingsRows,
+        _isLoadingStandings,
+        _standingsError
+    ) { slug, rows, loading, err -> listOf(slug, rows, loading, err) }
+
+    private val standingsUiFlags = combine(
+        _standingsHighlightTeams,
+        _showStandingsInMatches
+    ) { hl, show -> hl to show }
+
     private val chatHistory = mutableListOf<Content>()
 
     private val filterState = combine(
@@ -114,6 +152,10 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         _providers
     ) { syncing, err, ts, prov -> listOf(syncing, err, ts, prov) }
 
+    private val translationState = combine(_translationCache, _isTranslating) { cache, busy ->
+        cache to busy
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         prefsRepo.settingsFlow,
         repository.fixturesFlow,
@@ -121,13 +163,16 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         repository.newsFlow,
         repository.predictionsFlow,
     ) { settings, fixtures, slips, news, preds ->
+        val predKeys = preds.map { "${it.fixtureId}_${it.marketKey}_${it.selectionKey}" }.toSet()
         MainUiState(
             settings = settings,
             fixtures = fixtures,
             slips = slips,
             news = news,
             predictions = preds,
-            performanceStats = StatisticalEngine.computePerformanceStats(preds)
+            performanceStats = StatisticalEngine.computePerformanceStats(preds),
+            trackedPredictionKeys = predKeys,
+            trackedSlips = slips.filter { it.isTracked }
         )
     }.combine(repository.reportsFlow) { base, reports ->
         base.copy(savedReports = reports.map { "${it.first.homeTeam} vs ${it.first.awayTeam}" to it.second })
@@ -151,10 +196,39 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             lastSyncUtc = syncList[2] as Long?,
             providers = syncList[3] as List<ProviderHealth>
         )
+    }.combine(translationState) { base, (cache, busy) ->
+        val prefix = "${base.settings.language.code}|"
+        val localized = if (base.settings.language == AppLanguage.ENGLISH) {
+            emptyMap()
+        } else {
+            cache.filterKeys { it.startsWith(prefix) }
+                .mapKeys { it.key.removePrefix(prefix) }
+        }
+        base.copy(
+            translatedTexts = localized,
+            isTranslating = busy
+        )
+    }.combine(standingsCoreState) { base, stList ->
+        @Suppress("UNCHECKED_CAST")
+        base.copy(
+            standingsLeagues = repository.supportedStandingsLeagues,
+            standingsLeagueSlug = stList[0] as String,
+            standingsRows = stList[1] as List<StandingsEntry>,
+            isLoadingStandings = stList[2] as Boolean,
+            standingsError = stList[3] as String?
+        )
+    }.combine(standingsUiFlags) { base, (hl, show) ->
+        base.copy(
+            standingsHighlightTeams = hl,
+            showStandingsInMatches = show
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = MainUiState(providers = repository.getProviderHealth())
+        initialValue = MainUiState(
+            providers = repository.getProviderHealth(),
+            standingsLeagues = repository.supportedStandingsLeagues
+        )
     )
 
     val settingsFlow: StateFlow<UserSettings> = prefsRepo.settingsFlow.stateIn(
@@ -185,6 +259,16 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         refreshAll()
+        viewModelScope.launch {
+            combine(
+                prefsRepo.settingsFlow.map { it.language },
+                repository.newsFlow,
+                _selectedAnalysis
+            ) { lang, news, analysis -> Triple(lang, news, analysis) }
+                .collect { (lang, news, analysis) ->
+                    translateDynamicContent(lang, news, analysis)
+                }
+        }
     }
 
     fun refreshAll() {
@@ -228,6 +312,56 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun setFilter(f: FixtureFilter) { _activeFilter.value = f }
     fun setLeagueFilter(slug: String?) { _selectedLeagueSlug.value = slug }
 
+    fun setMatchesShowStandings(showStandings: Boolean) {
+        _showStandingsInMatches.value = showStandings
+        if (showStandings && _standingsRows.value.isEmpty() && !_isLoadingStandings.value) {
+            loadLeagueStandings(_standingsLeagueSlug.value, forceRefresh = false)
+        }
+    }
+
+    fun selectStandingsLeague(slug: String, forceRefresh: Boolean = false) {
+        val changed = _standingsLeagueSlug.value != slug
+        _standingsLeagueSlug.value = slug
+        if (changed) {
+            _standingsHighlightTeams.value = emptySet()
+        }
+        loadLeagueStandings(slug, forceRefresh = forceRefresh)
+    }
+
+    fun openStandingsForLeague(leagueSlug: String?, highlightTeams: Set<String> = emptySet()) {
+        val targetSlug = leagueSlug
+            ?.takeIf { slug -> repository.supportedStandingsLeagues.any { it.slug == slug } }
+            ?: _standingsLeagueSlug.value
+        _standingsHighlightTeams.value = highlightTeams
+        _standingsLeagueSlug.value = targetSlug
+        _showStandingsInMatches.value = true
+        loadLeagueStandings(targetSlug, forceRefresh = false)
+    }
+
+    private fun loadLeagueStandings(leagueSlug: String, forceRefresh: Boolean) {
+        viewModelScope.launch {
+            _isLoadingStandings.value = true
+            _standingsError.value = null
+            try {
+                val rows = repository.getLeagueStandings(leagueSlug, forceRefresh = forceRefresh)
+                if (_standingsLeagueSlug.value == leagueSlug) {
+                    _standingsRows.value = rows
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "Failed to load standings for $leagueSlug", e)
+                if (_standingsLeagueSlug.value == leagueSlug) {
+                    _standingsError.value = e.localizedMessage ?: "Failed to load standings"
+                }
+            } finally {
+                if (_standingsLeagueSlug.value == leagueSlug) {
+                    _isLoadingStandings.value = false
+                }
+            }
+        }
+    }
+
     fun toggleFavorite(fixture: FixtureSummary) {
         viewModelScope.launch {
             repository.toggleFavorite(fixture.id, fixture.isFavorite)
@@ -247,7 +381,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
                 _aiReportState.value = AiReportUiState.Success(cached)
             }
 
-            // Enrich with real live detail/stats/lineups/events & lock pre-match prediction
+            // Enrich with real live detail/stats/lineups/events (no auto-locking to Reports)
             val full = repository.loadFullMatchAnalysis(fixture)
             _selectedAnalysis.value = full
             _isLoadingAnalysis.value = false
@@ -258,6 +392,88 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun clearSelectedAnalysis() {
         _selectedAnalysis.value = null
         _aiReportState.value = AiReportUiState.Idle
+    }
+
+    fun trackMarket(fixture: FixtureSummary, market: EvaluatedMarket, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repository.trackPrediction(fixture, market)
+            onResult(ok)
+        }
+    }
+
+    fun deleteTrackedPrediction(predictionId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repository.deletePredictionBeforeKickoff(predictionId)
+            onResult(ok)
+        }
+    }
+
+    fun trackSlip(slipId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repository.trackSlip(slipId)
+            onResult(ok)
+        }
+    }
+
+    fun untrackSlip(slipId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repository.untrackSlipBeforeKickoff(slipId)
+            onResult(ok)
+        }
+    }
+
+    private suspend fun translateDynamicContent(
+        lang: AppLanguage,
+        news: List<NewsArticle>,
+        analysis: MatchAnalysis?
+    ) {
+        if (lang == AppLanguage.ENGLISH) return
+        val items = linkedMapOf<String, String>()
+        news.take(8).forEach { article ->
+            if (article.title.isNotBlank()) items["news_t_${article.id}"] = article.title
+            if (article.summary.isNotBlank()) items["news_s_${article.id}"] = article.summary
+        }
+        analysis?.h2hSummary?.takeIf { it.isNotBlank() }?.let { h2h ->
+            items["h2h_${analysis.fixture.id}"] = h2h
+        }
+        if (items.isEmpty()) return
+
+        val prefix = "${lang.code}|"
+        val currentCache = _translationCache.value
+        val notInMem = items.keys.filter { !currentCache.containsKey(prefix + it) }
+        if (notInMem.isEmpty()) return
+
+        // Step 1: check Room persistent translation cache
+        val cachedFromDb = repository.getCachedTranslations(notInMem, lang.code)
+        if (cachedFromDb.isNotEmpty()) {
+            val updated = _translationCache.value.toMutableMap()
+            cachedFromDb.forEach { (k, v) -> updated[prefix + k] = v }
+            _translationCache.value = updated
+        }
+
+        // Step 2: send only remaining uncached items to Gemini AI
+        val missingForAi = items.filterKeys { k ->
+            val fullKey = prefix + k
+            !_translationCache.value.containsKey(fullKey) && !inFlightTranslationKeys.contains(fullKey)
+        }
+        if (missingForAi.isEmpty()) return
+        if (!ensureFirebaseInitialized(getApplication())) return
+
+        val claimedKeys = missingForAi.keys.map { prefix + it }
+        inFlightTranslationKeys.addAll(claimedKeys)
+        _isTranslating.value = true
+        try {
+            val translated = aiService.translateTexts(missingForAi, lang)
+            if (translated.isNotEmpty()) {
+                repository.saveTranslations(lang.code, translated)
+                val updated = _translationCache.value.toMutableMap()
+                translated.forEach { (k, v) -> updated[prefix + k] = v }
+                _translationCache.value = updated
+            }
+        } finally {
+            inFlightTranslationKeys.removeAll(claimedKeys.toSet())
+            _isTranslating.value = inFlightTranslationKeys.isNotEmpty()
+        }
     }
 
     private fun firebaseMissingMessage(lang: AppLanguage): String = when (lang) {
@@ -375,7 +591,18 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setLanguage(language: AppLanguage) {
-        viewModelScope.launch { prefsRepo.setLanguage(language) }
+        viewModelScope.launch {
+            prefsRepo.setLanguage(language)
+            val current = _selectedAnalysis.value
+            if (current != null) {
+                val cached = repository.getCachedAiReport(current.fixture.id, language.code)
+                _aiReportState.value = if (cached != null) {
+                    AiReportUiState.Success(cached)
+                } else {
+                    AiReportUiState.Idle
+                }
+            }
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {

@@ -91,8 +91,20 @@ class GoalBinAnalyticsTest {
     @Test
     fun performanceStats_computesBrierAndLogLoss() {
         val records = listOf(
-            PredictionRecord("1", "f1", "A", "B", "L", "1X2", "A", 0.70, 1.60, 1.43, 0.12, 72, 70, "ESPN", "v1", null, SelectionSettlement.WON, 0L, 1L),
-            PredictionRecord("2", "f2", "C", "D", "L", "1X2", "C", 0.60, 1.90, 1.67, 0.14, 65, 68, "ESPN", "v1", null, SelectionSettlement.LOST, 0L, 1L)
+            PredictionRecord(
+                id = "1", fixtureId = "f1", homeTeam = "A", awayTeam = "B", leagueName = "L",
+                marketKey = "1X2", marketName = "1X2", selectionKey = "1", selectionLabel = "A",
+                originalProbability = 0.70, originalOdds = 1.60, fairOdds = 1.43, originalEv = 0.12,
+                predictionConfidence = 72, dataConfidence = 70, dataSources = "ESPN", modelVersion = "v1",
+                aiExplanation = null, settlement = SelectionSettlement.WON, createdAtUtc = 0L, kickoffUtc = 1L
+            ),
+            PredictionRecord(
+                id = "2", fixtureId = "f2", homeTeam = "C", awayTeam = "D", leagueName = "L",
+                marketKey = "1X2", marketName = "1X2", selectionKey = "1", selectionLabel = "C",
+                originalProbability = 0.60, originalOdds = 1.90, fairOdds = 1.67, originalEv = 0.14,
+                predictionConfidence = 65, dataConfidence = 68, dataSources = "ESPN", modelVersion = "v1",
+                aiExplanation = null, settlement = SelectionSettlement.LOST, createdAtUtc = 0L, kickoffUtc = 1L
+            )
         )
         val stats = StatisticalEngine.computePerformanceStats(records)
         assertEquals(50.0, stats.accuracyPercent, 0.01)

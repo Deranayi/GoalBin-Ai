@@ -94,6 +94,8 @@ class FootballApiManager(
     )
 
     private val openFootballCache = mutableMapOf<String, String>()
+    private val leagueStandingsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<StandingsEntry>>>()
+    private val standingsTtlMs = 15 * 60_000L
 
     private val espnRequests = AtomicInteger(0)
     private val openLigaRequests = AtomicInteger(0)
@@ -438,6 +440,103 @@ class FootballApiManager(
             }
             payload
         }
+
+    /**
+     * Fetches the live league standings table for the requested league slug with 15-min caching.
+     * Sources: ESPN Public Standings API → OpenLigaDB (DE) → OpenFootball JSON fallback.
+     */
+    suspend fun fetchLeagueStandings(
+        leagueSlug: String,
+        forceRefresh: Boolean = false
+    ): List<StandingsEntry> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            leagueStandingsCache[leagueSlug]?.let { (ts, cached) ->
+                if (now - ts < standingsTtlMs && cached.isNotEmpty()) {
+                    return@withContext cached
+                }
+            }
+        }
+
+        // 1. Try OpenLigaDB first for 3. Liga (ESPN doesn't host ger.3)
+        val openLigaShortcut = when (leagueSlug) {
+            "ger.1" -> "bl1"
+            "ger.2" -> "bl2"
+            "ger.3" -> "bl3"
+            else -> null
+        }
+
+        var rows: List<StandingsEntry> = emptyList()
+
+        // Try ESPN Public Standings API for all non-ger.3 leagues
+        if (leagueSlug != "ger.3" && !leagueSlug.startsWith("tsdb_")) {
+            try {
+                val url = "https://site.api.espn.com/apis/v2/sports/soccer/$leagueSlug/standings"
+                val body = executeWithRetry(url, provider = "espn", maxAttempts = 2)
+                if (body != null) {
+                    val parsed = FreeFootballParsers.parseEspnStandings(body)
+                    if (parsed.isNotEmpty()) {
+                        rows = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
+                        espnHealthy = true
+                        espnLastSuccess = now
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "ESPN standings fetch failed for $leagueSlug: ${e.message}")
+            }
+        }
+
+        // 2. Fallback or primary for German leagues via OpenLigaDB
+        if (rows.isEmpty() && openLigaShortcut != null) {
+            try {
+                val seasonYear = FreeFootballParsers.currentEuropeanSeasonStartYear()
+                val tBody = executeWithRetry(
+                    "https://api.openligadb.de/getbltable/$openLigaShortcut/$seasonYear",
+                    provider = "openligadb",
+                    maxAttempts = 2
+                )
+                if (tBody != null) {
+                    val parsed = FreeFootballParsers.parseOpenLigaTable(tBody)
+                    if (parsed.isNotEmpty()) {
+                        rows = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
+                        openLigaHealthy = true
+                        openLigaLastSuccess = now
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "OpenLigaDB table fetch failed for $leagueSlug: ${e.message}")
+            }
+        }
+
+        // 3. Fallback for Top 5 leagues via OpenFootball public domain JSON
+        val ofFile = openFootballSlugMap[leagueSlug]
+        if (rows.isEmpty() && ofFile != null) {
+            try {
+                val ofSeason = FreeFootballParsers.currentOpenFootballSeasonFolder()
+                val raw = openFootballCache[leagueSlug] ?: executeWithRetry(
+                    "https://raw.githubusercontent.com/openfootball/football.json/master/$ofSeason/$ofFile",
+                    provider = "openfootball",
+                    maxAttempts = 1
+                )
+                if (raw != null) {
+                    openFootballCache[leagueSlug] = raw
+                    val parsed = FreeFootballParsers.parseOpenFootballSeasonStats(raw)
+                    if (parsed.isNotEmpty()) {
+                        rows = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
+                        openFootballHealthy = true
+                        openFootballLastSuccess = now
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "OpenFootball standings fallback failed for $leagueSlug: ${e.message}")
+            }
+        }
+
+        if (rows.isNotEmpty()) {
+            leagueStandingsCache[leagueSlug] = now to rows
+        }
+        rows
+    }
 
     private fun mergeAndDeduplicate(fixtures: List<FixtureSummary>): List<FixtureSummary> {
         val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }

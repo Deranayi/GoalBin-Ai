@@ -245,7 +245,9 @@ data class BettingSlip(
     val createdAtUtc: Long,
     val updatedAtUtc: Long,
     val simulatedStake: Double = 10.0,
-    val simulatedProfitLoss: Double? = null
+    val simulatedProfitLoss: Double? = null,
+    val isTracked: Boolean = false,
+    val trackedAtUtc: Long? = null
 )
 
 data class NewsArticle(
@@ -278,7 +280,9 @@ data class PredictionRecord(
     val homeTeam: String,
     val awayTeam: String,
     val leagueName: String,
+    val marketKey: String = "",
     val marketName: String,
+    val selectionKey: String = "",
     val selectionLabel: String,
     val originalProbability: Double,
     val originalOdds: Double?,

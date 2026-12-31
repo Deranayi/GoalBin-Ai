@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,15 +27,19 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.domain.model.BettingSlip
@@ -61,10 +66,12 @@ import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchStatus
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
+import com.example.ui.components.DashedTicketDivider
 import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.FixtureRowCard
 import com.example.ui.components.GoalBinCard
+import com.example.ui.components.PitchTacticalLinesOverlay
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StatusPill
@@ -78,7 +85,8 @@ fun HomeScreen(
     onOpenFixture: (FixtureSummary) -> Unit,
     onToggleFavorite: (FixtureSummary) -> Unit,
     onNavigateToMatches: () -> Unit,
-    onNavigateToSlips: () -> Unit
+    onNavigateToSlips: () -> Unit,
+    onNavigateToStandings: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
@@ -96,20 +104,20 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 104.dp),
+        contentPadding = PaddingValues(bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hero Banner
+        // PitchIQ Command Center Hero Banner
         item {
             val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.img_hero_stadium_1798682877637) else null
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(top = 8.dp)
+                    .padding(top = 10.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .border(1.dp, ext.border, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(26.dp))
+                    .border(1.dp, ext.positive.copy(alpha = 0.28f), RoundedCornerShape(26.dp))
             ) {
                 AsyncImage(
                     model = R.drawable.img_hero_stadium_1798682877637,
@@ -123,14 +131,18 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            Brush.horizontalGradient(
+                            Brush.linearGradient(
                                 listOf(
-                                    Color(0xEE060B14),
-                                    Color(0xBB080E1A),
-                                    Color(0x44080E1A)
+                                    Color(0xF0050A08),
+                                    Color(0xCC07120D),
+                                    Color(0x66062214)
                                 )
                             )
                         )
+                )
+                PitchTacticalLinesOverlay(
+                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                    lineColor = ext.positive.copy(alpha = 0.16f)
                 )
                 Column(
                     modifier = Modifier
@@ -144,26 +156,32 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPill(
-                            text = "${LocalizedFormatter.formatInt(activeProviders, lang)} ${s.activeProviders}",
+                            text = "● ${LocalizedFormatter.formatInt(activeProviders, lang)} ${s.activeProviders}",
                             containerColor = ext.positive.copy(alpha = 0.2f),
                             contentColor = ext.positive
                         )
-                        IconButton(
-                            onClick = onRefresh,
-                            modifier = Modifier.testTag("home_refresh_button")
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0x9908120E),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ext.positive.copy(alpha = 0.3f))
                         ) {
-                            if (state.isSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = ext.positive
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = s.refresh,
-                                    tint = Color.White
-                                )
+                            IconButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.testTag("home_refresh_button")
+                            ) {
+                                if (state.isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ext.positive
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = s.refresh,
+                                        tint = ext.positive
+                                    )
+                                }
                             }
                         }
                     }
@@ -171,19 +189,19 @@ fun HomeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = s.appName,
-                            style = MaterialTheme.typography.displayLarge,
+                            style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
                         Text(
                             text = s.heroSubtitle,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = ext.positive
                         )
                         if (state.lastSyncUtc != null) {
                             Text(
                                 text = "${s.lastUpdated}: ${LocalizedFormatter.formatLocalTime(state.lastSyncUtc, lang)}",
                                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                color = Color(0xFFCBD5E1)
+                                color = Color(0xFFBFD3CA)
                             )
                         }
                     }
@@ -198,8 +216,9 @@ fun HomeScreen(
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(ext.warningContainer)
+                        .border(1.dp, ext.warning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -215,32 +234,95 @@ fun HomeScreen(
             }
         }
 
-        // KPI Strip
+        // Unified PitchIQ Scoreboard KPI Strip
         item {
-            Row(
+            GoalBinCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                accentBorderColor = ext.border
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UnifiedKpiCell(
+                        label = s.liveNow,
+                        value = LocalizedFormatter.formatInt(liveFixtures.size, lang),
+                        accent = if (liveFixtures.isNotEmpty()) ext.liveRed else ext.textMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(modifier = Modifier.height(34.dp), color = ext.borderSubtle)
+                    UnifiedKpiCell(
+                        label = s.upcoming,
+                        value = LocalizedFormatter.formatInt(upcomingCount, lang),
+                        accent = ext.positive,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(modifier = Modifier.height(34.dp), color = ext.borderSubtle)
+                    UnifiedKpiCell(
+                        label = s.finished,
+                        value = LocalizedFormatter.formatInt(finishedCount, lang),
+                        accent = ext.info,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // Quick-access League Standings shortcut button
+        item {
+            Surface(
+                onClick = onNavigateToStandings,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = androidx.compose.foundation.BorderStroke(1.dp, ext.positive.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp)
+                    .testTag("home_standings_shortcut")
             ) {
-                KpiMiniCard(
-                    label = s.liveNow,
-                    value = LocalizedFormatter.formatInt(liveFixtures.size, lang),
-                    accent = ext.danger,
-                    modifier = Modifier.weight(1f)
-                )
-                KpiMiniCard(
-                    label = s.upcoming,
-                    value = LocalizedFormatter.formatInt(upcomingCount, lang),
-                    accent = ext.positive,
-                    modifier = Modifier.weight(1f)
-                )
-                KpiMiniCard(
-                    label = s.finished,
-                    value = LocalizedFormatter.formatInt(finishedCount, lang),
-                    accent = ext.info,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(ext.positiveContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.EmojiEvents,
+                                contentDescription = s.standings.title,
+                                tint = ext.positive,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = s.standings.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = s.featuredLeagues,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.textMuted
+                            )
+                        }
+                    }
+                    StatusPill(
+                        text = s.standings.viewStandings,
+                        containerColor = ext.positiveContainer,
+                        contentColor = ext.positive
+                    )
+                }
             }
         }
 
@@ -251,10 +333,10 @@ fun HomeScreen(
             }
         }
 
-        // Daily AI Slips Row
+        // Daily AI Slips Deck
         item {
             SectionHeader(title = s.dailyAiSlips, actionLabel = s.viewAll, onAction = onNavigateToSlips)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             if (latestSlipsByTier.isEmpty()) {
                 GoalBinCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text(s.noBetMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -314,12 +396,26 @@ fun HomeScreen(
             }
         }
 
-        // Football Intelligence News
+        // Football Intelligence News (AI-translated when needed)
         if (state.news.isNotEmpty()) {
             item {
-                SectionHeader(title = s.latestNews)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.latestNews, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                    if (state.isTranslating && lang != AppLanguage.ENGLISH) {
+                        StatusPill(s.translatingWithAi, ext.modelContainer, ext.modelAccent)
+                    }
+                }
             }
             items(state.news.take(4), key = { it.id }) { article ->
+                val trTitle = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_t_${article.id}"] else null
+                val trSummary = if (lang != AppLanguage.ENGLISH) state.translatedTexts["news_s_${article.id}"] else null
+                val isTranslated = trTitle != null || trSummary != null
                 GoalBinCard(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     onClick = {
@@ -335,7 +431,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StatusPill(article.sourceName, ext.infoContainer, ext.info)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StatusPill(article.sourceName, ext.infoContainer, ext.info)
+                            if (isTranslated) {
+                                StatusPill(s.aiTranslatedBadge, ext.modelContainer, ext.modelAccent)
+                            }
+                        }
                         Icon(
                             Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = article.sourceName,
@@ -343,18 +444,19 @@ fun HomeScreen(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = article.title,
+                        text = trTitle ?: article.title,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (article.summary.isNotBlank()) {
+                    val shownSummary = trSummary ?: article.summary
+                    if (shownSummary.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = article.summary,
+                            text = shownSummary,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -367,7 +469,10 @@ fun HomeScreen(
 
         // Responsible Analytics Disclaimer
         item {
-            GoalBinCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+            GoalBinCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                accentBorderColor = ext.positive.copy(alpha = 0.25f)
+            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Default.Shield, contentDescription = null, tint = ext.positive, modifier = Modifier.size(20.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -381,19 +486,28 @@ fun HomeScreen(
 }
 
 @Composable
-private fun KpiMiniCard(
+private fun UnifiedKpiCell(
     label: String,
     value: String,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    GoalBinCard(modifier = modifier) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        Spacer(Modifier.height(4.dp))
+    Column(
+        modifier = modifier.padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         Text(
             value,
             style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
             color = accent
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -404,6 +518,7 @@ private fun SectionHeader(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
+    val ext = GoalBinThemeDefaults.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -411,7 +526,19 @@ private fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(ext.positive)
+            )
+            Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+        }
         if (actionLabel != null && onAction != null) {
             TextButton(onClick = onAction) {
                 Text(actionLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -423,7 +550,7 @@ private fun SectionHeader(
 @Composable
 private fun SlipPreviewCard(
     slip: BettingSlip,
-    language: com.example.core.i18n.AppLanguage,
+    language: AppLanguage,
     onClick: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -435,8 +562,9 @@ private fun SlipPreviewCard(
     }
     GoalBinCard(
         modifier = Modifier
-            .width(210.dp)
+            .width(226.dp)
             .testTag("home_slip_${slip.tier.name.lowercase()}"),
+        accentBorderColor = accent.copy(alpha = 0.4f),
         onClick = onClick
     ) {
         Row(
@@ -448,12 +576,14 @@ private fun SlipPreviewCard(
                 Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                 Text(label, style = MaterialTheme.typography.titleMedium, color = accent)
             }
-            Text(
+            StatusPill(
                 text = "v${LocalizedFormatter.formatInt(slip.version, language)}",
-                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                color = ext.textMuted
+                containerColor = accent.copy(alpha = 0.14f),
+                contentColor = accent
             )
         }
+        Spacer(Modifier.height(10.dp))
+        DashedTicketDivider(color = accent.copy(alpha = 0.3f))
         Spacer(Modifier.height(10.dp))
         if (slip.isNoBet) {
             StatusPill(s.noBetTitle, ext.warningContainer, ext.warning)
@@ -468,12 +598,13 @@ private fun SlipPreviewCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "@ ${slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—"}",
-                style = MaterialTheme.typography.headlineSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = "${s.combinedProb}: ${slip.combinedProbability?.let { LocalizedFormatter.formatPercent(it * 100, language) } ?: "—"}",
-                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
                 color = accent
             )
         }
@@ -483,13 +614,19 @@ private fun SlipPreviewCard(
 @Composable
 private fun OpportunityCard(
     market: EvaluatedMarket,
-    language: com.example.core.i18n.AppLanguage,
+    language: AppLanguage,
     onClick: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
+    val accent = when {
+        market.valueScore >= 75 -> ext.positive
+        market.valueScore >= 60 -> ext.info
+        else -> ext.warning
+    }
     GoalBinCard(
         modifier = Modifier.padding(horizontal = 16.dp),
+        accentBorderColor = accent.copy(alpha = 0.32f),
         onClick = onClick
     ) {
         Row(
@@ -499,14 +636,14 @@ private fun OpportunityCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "${market.homeTeam} vs ${market.awayTeam}",
+                    "${market.homeTeam} ${s.vsLabel} ${market.awayTeam}",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${market.leagueName} · ${market.marketName}",
+                    "${market.leagueName} · ${DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -515,17 +652,19 @@ private fun OpportunityCard(
             RiskBadge(market.riskLevel)
         }
         Spacer(Modifier.height(8.dp))
+        HorizontalDivider(color = ext.borderSubtle)
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                market.selectionLabel,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = ext.positive
+            StatusPill(
+                text = DynamicTextLocalizer.selectionLabel(market.marketKey, market.selectionKey, market.selectionLabel, s),
+                containerColor = accent.copy(alpha = 0.16f),
+                contentColor = accent
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(horizontalAlignment = Alignment.End) {
                     Text(s.estProb, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                     Text(
@@ -538,13 +677,13 @@ private fun OpportunityCard(
                     Text(s.valueScore, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                     Text(
                         LocalizedFormatter.formatInt(market.valueScore, language),
-                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle),
-                        color = ext.info
+                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                        color = accent
                     )
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         DualConfidenceMeters(
             predictionConfidence = market.predictionConfidence,
             dataConfidence = market.dataConfidence,
