@@ -255,11 +255,13 @@ fun StandingsSection(
                             accentBorderColor = ext.border,
                             modifier = Modifier.testTag("standings_table_card")
                         ) {
-                            // Table Header Row
+                            // Broadcast Table Header Row
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                                    .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Spacer(Modifier.width(4.dp))

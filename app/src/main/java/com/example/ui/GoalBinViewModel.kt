@@ -11,10 +11,12 @@ import com.example.core.preferences.UserPreferencesRepository
 import com.example.core.preferences.UserSettings
 import com.example.data.ai.GoalBinAiService
 import com.example.data.local.GoalBinDatabase
+import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.remote.FootballApiManager
 import com.example.data.repository.GoalBinRepository
 import com.example.domain.analytics.MarketScanner
 import com.example.domain.analytics.StatisticalEngine
+import com.example.domain.model.AiFifteenMarketOutput
 import com.example.domain.model.AiReportOutput
 import com.example.domain.model.BettingSlip
 import com.example.domain.model.ChatMessage
@@ -29,9 +31,12 @@ import com.example.data.remote.StandingsEntry
 import com.example.domain.model.LeagueInfo
 import com.example.domain.model.ProviderHealth
 import com.example.ui.theme.ThemeMode
+import com.google.firebase.Firebase
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,6 +53,13 @@ sealed interface AiReportUiState {
     data object Loading : AiReportUiState
     data class Success(val report: AiReportOutput) : AiReportUiState
     data class Error(val message: String) : AiReportUiState
+}
+
+sealed interface FifteenMarketUiState {
+    data object Idle : FifteenMarketUiState
+    data object Loading : FifteenMarketUiState
+    data class Success(val output: AiFifteenMarketOutput) : FifteenMarketUiState
+    data class Error(val message: String) : FifteenMarketUiState
 }
 
 enum class FixtureFilter { ALL, LIVE, UPCOMING, FINISHED, FAVORITES }
@@ -88,6 +100,20 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     val repository = GoalBinRepository(db.goalBinDao(), apiManager)
     private val prefsRepo = UserPreferencesRepository(application)
     private val aiService = GoalBinAiService()
+    private val cloudSyncRepo: FirestoreSyncRepository? by lazy {
+        runCatching { FirestoreSyncRepository(application) }
+            .onFailure { Log.w(tag, "Firestore unavailable: ${it.message}") }
+            .getOrNull()
+    }
+    private var cloudPredictionsJob: Job? = null
+    private var cloudSlipsJob: Job? = null
+    private var activeCloudUid: String? = null
+
+    private val _isCloudSyncing = MutableStateFlow(false)
+    val isCloudSyncing: StateFlow<Boolean> = _isCloudSyncing.asStateFlow()
+
+    private val _cloudSyncStatus = MutableStateFlow<String?>(null)
+    val cloudSyncStatus: StateFlow<String?> = _cloudSyncStatus.asStateFlow()
 
     private val _isSyncing = MutableStateFlow(false)
     private val _lastSyncError = MutableStateFlow<String?>(null)
@@ -105,6 +131,9 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
     private val _aiReportState = MutableStateFlow<AiReportUiState>(AiReportUiState.Idle)
     val aiReportState: StateFlow<AiReportUiState> = _aiReportState.asStateFlow()
+
+    private val _fifteenMarketState = MutableStateFlow<FifteenMarketUiState>(FifteenMarketUiState.Idle)
+    val fifteenMarketState: StateFlow<FifteenMarketUiState> = _fifteenMarketState.asStateFlow()
 
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
@@ -372,6 +401,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isLoadingAnalysis.value = true
             _aiReportState.value = AiReportUiState.Idle
+            _fifteenMarketState.value = FifteenMarketUiState.Idle
             val initialQuick = MarketScanner.analyzeFixture(fixture)
             _selectedAnalysis.value = initialQuick
 
@@ -392,11 +422,40 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun clearSelectedAnalysis() {
         _selectedAnalysis.value = null
         _aiReportState.value = AiReportUiState.Idle
+        _fifteenMarketState.value = FifteenMarketUiState.Idle
     }
 
     fun trackMarket(fixture: FixtureSummary, market: EvaluatedMarket, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val ok = repository.trackPrediction(fixture, market)
+            if (ok && activeCloudUid != null) {
+                val predId = "pred_${fixture.id}_${market.marketKey}_${market.selectionKey}"
+                val rec = uiState.value.predictions.firstOrNull { it.id == predId }
+                    ?: PredictionRecord(
+                        id = predId,
+                        fixtureId = fixture.id,
+                        homeTeam = fixture.homeTeam.name,
+                        awayTeam = fixture.awayTeam.name,
+                        leagueName = fixture.leagueName,
+                        marketKey = market.marketKey,
+                        marketName = market.marketName,
+                        selectionKey = market.selectionKey,
+                        selectionLabel = market.selectionLabel,
+                        originalProbability = market.estimatedProbability,
+                        originalOdds = market.bookmakerOdds,
+                        fairOdds = market.fairOdds,
+                        originalEv = market.expectedValue,
+                        predictionConfidence = market.predictionConfidence,
+                        dataConfidence = market.dataConfidence,
+                        dataSources = fixture.sourceProvider,
+                        modelVersion = StatisticalEngine.MODEL_VERSION,
+                        aiExplanation = null,
+                        settlement = com.example.domain.model.SelectionSettlement.PENDING,
+                        createdAtUtc = System.currentTimeMillis(),
+                        kickoffUtc = fixture.kickoffUtc
+                    )
+                cloudSyncRepo?.upsertPrediction(rec)
+            }
             onResult(ok)
         }
     }
@@ -404,6 +463,9 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun deleteTrackedPrediction(predictionId: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val ok = repository.deletePredictionBeforeKickoff(predictionId)
+            if (ok && activeCloudUid != null) {
+                cloudSyncRepo?.deletePendingPrediction(predictionId)
+            }
             onResult(ok)
         }
     }
@@ -411,6 +473,12 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun trackSlip(slipId: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val ok = repository.trackSlip(slipId)
+            if (ok && activeCloudUid != null) {
+                val slip = uiState.value.slips.firstOrNull { it.id == slipId }
+                if (slip != null) {
+                    cloudSyncRepo?.upsertSlip(slip.copy(isTracked = true, trackedAtUtc = System.currentTimeMillis()))
+                }
+            }
             onResult(ok)
         }
     }
@@ -418,6 +486,9 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun untrackSlip(slipId: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val ok = repository.untrackSlipBeforeKickoff(slipId)
+            if (ok && activeCloudUid != null) {
+                cloudSyncRepo?.deleteSlip(slipId)
+            }
             onResult(ok)
         }
     }
@@ -590,6 +661,105 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         chatHistory.clear()
     }
 
+    fun generate15MarketAnalysisForCurrent() {
+        val analysis = _selectedAnalysis.value ?: return
+        val lang = settingsFlow.value.language
+        viewModelScope.launch {
+            _fifteenMarketState.value = FifteenMarketUiState.Loading
+            if (!ensureFirebaseInitialized(getApplication())) {
+                _fifteenMarketState.value = FifteenMarketUiState.Error(firebaseMissingMessage(lang))
+                return@launch
+            }
+            try {
+                val output = aiService.generate15MarketAnalysis(analysis, lang)
+                _fifteenMarketState.value = FifteenMarketUiState.Success(output)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(tag, "15-market Gemini analysis timed out", e)
+                _fifteenMarketState.value = FifteenMarketUiState.Error("Analysis timed out. Please retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(tag, "15-market Gemini analysis failed", e)
+                _fifteenMarketState.value = FifteenMarketUiState.Error(
+                    e.localizedMessage ?: "15-market Gemini analysis unavailable right now."
+                )
+            }
+        }
+    }
+
+    fun startCloudSyncForUser(uid: String) {
+        if (uid.isBlank() || activeCloudUid == uid) return
+        stopCloudSync()
+        val syncRepo = cloudSyncRepo ?: return
+        activeCloudUid = uid
+
+        cloudPredictionsJob = viewModelScope.launch {
+            try {
+                syncRepo.observePredictions(uid).collect { remotePreds ->
+                    if (remotePreds.isNotEmpty()) {
+                        repository.upsertSyncedPredictions(remotePreds)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "Cloud predictions listener stopped", e)
+            }
+        }
+        cloudSlipsJob = viewModelScope.launch {
+            try {
+                syncRepo.observeSlips(uid).collect { remoteSlips ->
+                    if (remoteSlips.isNotEmpty()) {
+                        repository.upsertSyncedSlips(remoteSlips)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "Cloud slips listener stopped", e)
+            }
+        }
+        syncNowToCloud()
+    }
+
+    fun stopCloudSync() {
+        activeCloudUid = null
+        cloudPredictionsJob?.cancel()
+        cloudPredictionsJob = null
+        cloudSlipsJob?.cancel()
+        cloudSlipsJob = null
+        _cloudSyncStatus.value = null
+        _isCloudSyncing.value = false
+    }
+
+    fun syncNowToCloud() {
+        val uid = activeCloudUid ?: runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
+        val syncRepo = cloudSyncRepo ?: return
+        if (_isCloudSyncing.value) return
+        viewModelScope.launch {
+            _isCloudSyncing.value = true
+            try {
+                val state = uiState.value
+                var syncedCount = 0
+                state.predictions.forEach { pred ->
+                    if (syncRepo.upsertPrediction(pred).isSuccess) syncedCount++
+                }
+                state.trackedSlips.forEach { slip ->
+                    if (syncRepo.upsertSlip(slip).isSuccess) syncedCount++
+                }
+                syncRepo.syncPreferences(state.settings)
+                _cloudSyncStatus.value = if (syncedCount > 0) "Synced $syncedCount items" else "Up to date"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "Manual cloud sync error", e)
+                _cloudSyncStatus.value = e.localizedMessage
+            } finally {
+                _isCloudSyncing.value = false
+            }
+        }
+    }
+
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             prefsRepo.setLanguage(language)
@@ -601,16 +771,61 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     AiReportUiState.Idle
                 }
+                _fifteenMarketState.value = FifteenMarketUiState.Idle
+            }
+            if (activeCloudUid != null) {
+                cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(language = language))
             }
         }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+        viewModelScope.launch {
+            prefsRepo.setThemeMode(mode)
+            if (activeCloudUid != null) {
+                cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(themeMode = mode))
+            }
+        }
     }
 
     fun setOddsFormat(format: OddsFormat) {
-        viewModelScope.launch { prefsRepo.setOddsFormat(format) }
+        viewModelScope.launch {
+            prefsRepo.setOddsFormat(format)
+            if (activeCloudUid != null) {
+                cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(oddsFormat = format))
+            }
+        }
+    }
+
+    fun setFontScale(scale: Float) {
+        viewModelScope.launch {
+            prefsRepo.setFontScale(scale)
+            if (activeCloudUid != null) {
+                cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(fontScale = scale))
+            }
+        }
+    }
+
+    fun setUseEnglishDigits(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setUseEnglishDigits(enabled)
+            if (activeCloudUid != null) {
+                cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(useEnglishDigits = enabled))
+            }
+        }
+    }
+
+    fun setTimezoneId(tzId: String) {
+        viewModelScope.launch {
+            prefsRepo.setTimezoneId(tzId)
+            if (activeCloudUid != null) {
+                cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(timezoneId = tzId))
+            }
+        }
+    }
+
+    fun setGuestModeAccepted(accepted: Boolean) {
+        viewModelScope.launch { prefsRepo.setGuestModeAccepted(accepted) }
     }
 
     fun setStakeUnit(amount: Double) {

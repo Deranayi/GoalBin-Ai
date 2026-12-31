@@ -66,12 +66,14 @@ import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
+import com.example.domain.model.AiMarketPrediction
 import com.example.domain.model.AiReportOutput
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.MarketCategory
 import com.example.domain.model.MatchAnalysis
 import com.example.domain.model.MatchStatus
 import com.example.ui.AiReportUiState
+import com.example.ui.FifteenMarketUiState
 import com.example.ui.components.FormPills
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.LivePulseBadge
@@ -81,6 +83,7 @@ import com.example.ui.components.ProbabilityTriBar
 import com.example.ui.components.ReliabilityArcGauge
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ScorelineGrid
+import com.example.ui.components.SmartEvCalculatorCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
 import com.example.ui.theme.GoalBinThemeDefaults
@@ -91,14 +94,17 @@ fun MatchDetailScreen(
     analysis: MatchAnalysis,
     isLoadingDetail: Boolean,
     aiReportState: AiReportUiState,
+    fifteenMarketState: FifteenMarketUiState = FifteenMarketUiState.Idle,
     language: AppLanguage,
     oddsFormat: OddsFormat,
+    defaultStakeUnit: Double = 10.0,
     translatedTexts: Map<String, String> = emptyMap(),
     isTranslating: Boolean = false,
     trackedPredictionKeys: Set<String> = emptySet(),
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onGenerateAiReport: () -> Unit,
+    onGenerate15Markets: () -> Unit = {},
     onTrackMarket: (EvaluatedMarket) -> Unit = {},
     onRemoveTrackedMarket: (String) -> Unit = {},
     onViewLeagueStandings: (String, Set<String>) -> Unit = { _, _ -> }
@@ -495,8 +501,15 @@ fun MatchDetailScreen(
                     }
                 }
 
-                // 2: MARKETS SCANNER + ODDS MOVEMENT
+                // 2: MARKETS SCANNER + SMART EV ENGINE + ODDS MOVEMENT
                 2 -> {
+                    item {
+                        SmartEvCalculatorCard(
+                            markets = analysis.markets,
+                            defaultStakeUnit = defaultStakeUnit,
+                            language = language
+                        )
+                    }
                     item {
                         GoalBinCard {
                             Text(s.oddsMovement, style = MaterialTheme.typography.titleMedium)
@@ -698,6 +711,66 @@ fun MatchDetailScreen(
                                     Spacer(Modifier.height(8.dp))
                                     Text(r.conclusion, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 }
+                            }
+                        }
+                        else -> Unit
+                    }
+
+                    // 15-Market Structured Gemini Analysis
+                    item {
+                        GoalBinCard(accentBorderColor = ext.modelAccent.copy(alpha = 0.35f)) {
+                            Text(
+                                text = s.extras.fifteenMarketsTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = s.extras.fifteenMarketsSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.textMuted
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onGenerate15Markets,
+                                enabled = fifteenMarketState !is FifteenMarketUiState.Loading,
+                                border = BorderStroke(1.dp, ext.modelAccent.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth().testTag("generate_15_markets_btn")
+                            ) {
+                                if (fifteenMarketState is FifteenMarketUiState.Loading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.modelAccent)
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(s.extras.generating15Markets, color = ext.modelAccent)
+                                } else {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = ext.modelAccent)
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(s.extras.generate15Markets, color = ext.modelAccent)
+                                }
+                            }
+                        }
+                    }
+
+                    when (fifteenMarketState) {
+                        is FifteenMarketUiState.Error -> item {
+                            GoalBinCard(accentBorderColor = ext.warning.copy(alpha = 0.4f)) {
+                                Text(s.extras.fifteenMarketsError, style = MaterialTheme.typography.titleSmall, color = ext.warning)
+                                Spacer(Modifier.height(4.dp))
+                                Text(fifteenMarketState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        is FifteenMarketUiState.Success -> {
+                            val out = fifteenMarketState.output
+                            if (out.overview.isNotBlank()) {
+                                item {
+                                    GoalBinCard {
+                                        StatusPill(out.modelUsed, ext.modelContainer, ext.modelAccent)
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(out.overview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            itemsIndexed(out.markets) { idx, mp ->
+                                FifteenMarketPredictionCard(index = idx + 1, item = mp, language = language)
                             }
                         }
                         else -> Unit
@@ -936,4 +1009,72 @@ private fun buildPdfSections(
         sections.add(s.pdfConclusion to listOf(report.conclusion))
     }
     return sections
+}
+
+@Composable
+private fun FifteenMarketPredictionCard(
+    index: Int,
+    item: AiMarketPrediction,
+    language: AppLanguage
+) {
+    val ext = GoalBinThemeDefaults.colors
+    val riskColors = when (item.riskLevel.uppercase()) {
+        "LOW" -> ext.positiveContainer to ext.positive
+        "HIGH", "VERY_HIGH" -> ext.dangerContainer to ext.danger
+        else -> ext.warningContainer to ext.warning
+    }
+    GoalBinCard(accentBorderColor = ext.border) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${LocalizedFormatter.formatInt(index, language)}. ${item.marketName}",
+                style = MaterialTheme.typography.labelLarge,
+                color = ext.modelAccent,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            StatusPill(
+                text = item.riskLevel,
+                containerColor = riskColors.first,
+                contentColor = riskColors.second
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = item.selection,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${LocalizedFormatter.formatPercent(item.modelProbPercent, language, 1)} · @${LocalizedFormatter.formatDecimal(item.fairOdds, language)}",
+                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                color = ext.positive
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { (item.confidence / 100f).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+            color = riskColors.second,
+            trackColor = ext.borderSubtle
+        )
+        if (item.reasoning.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = item.reasoning,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }

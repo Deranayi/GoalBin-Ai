@@ -20,10 +20,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +59,7 @@ import com.example.domain.model.BettingSlip
 import com.example.domain.model.SelectionSettlement
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
+import com.example.ui.components.BroadcastSegmentedToggle
 import com.example.ui.components.CalibrationCanvasChart
 import com.example.ui.components.DashedTicketDivider
 import com.example.ui.components.DualConfidenceMeters
@@ -73,6 +79,10 @@ private sealed interface PendingDeleteTarget {
 @Composable
 fun ReportsScreen(
     state: MainUiState,
+    userEmail: String? = null,
+    isCloudSyncing: Boolean = false,
+    onSyncNow: () -> Unit = {},
+    onSignInGoogle: () -> Unit = {},
     onDeletePrediction: (String) -> Unit = {},
     onUntrackSlip: (String) -> Unit = {}
 ) {
@@ -112,64 +122,107 @@ fun ReportsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = s.performanceAnalytics,
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = s.performanceAnalytics,
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.weight(1f)
+            )
+            if (userEmail != null) {
+                StatusPill(
+                    text = if (isCloudSyncing) s.extras.cloudSyncing else s.extras.cloudSynced,
+                    containerColor = ext.positiveContainer,
+                    contentColor = ext.positive
+                )
+            } else {
+                StatusPill(
+                    text = s.extras.guestLocalMode,
+                    containerColor = ext.infoContainer,
+                    contentColor = ext.info
+                )
+            }
+        }
 
-        // PitchIQ Pill Tabs
+        // Cloud Sync / Guest Upgrade Bar
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(50),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, ext.border)
+            border = BorderStroke(1.dp, if (userEmail != null) ext.positive.copy(alpha = 0.3f) else ext.border)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val slipCount = state.trackedSlips.size
-                val slipsLabel = if (slipCount > 0) {
-                    "${s.tabTrackedSlips} (${LocalizedFormatter.formatInt(slipCount, lang)})"
-                } else s.tabTrackedSlips
-
-                listOf(
-                    Triple(0, s.tabTrackedBets, "reports_tab_bets"),
-                    Triple(1, slipsLabel, "reports_tab_slips")
-                ).forEach { (idx, label, tag) ->
-                    val selected = selectedTab == idx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .clickable { selectedTab = idx }
-                            .testTag(tag),
-                        contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (userEmail != null) Icons.Default.CloudDone else Icons.Default.AccountCircle,
+                        contentDescription = null,
+                        tint = if (userEmail != null) ext.positive else ext.info,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = userEmail ?: s.extras.guestLocalDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                if (userEmail != null) {
+                    IconButton(
+                        onClick = onSyncNow,
+                        enabled = !isCloudSyncing,
+                        modifier = Modifier.testTag("reports_sync_now_btn")
                     ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (isCloudSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.positive)
+                        } else {
+                            Icon(Icons.Default.Sync, contentDescription = s.extras.syncNow, tint = ext.positive)
+                        }
+                    }
+                } else {
+                    TextButton(
+                        onClick = onSignInGoogle,
+                        modifier = Modifier.testTag("reports_sign_in_btn")
+                    ) {
+                        Text(s.extras.signInGoogle, style = MaterialTheme.typography.labelMedium, color = ext.positive, maxLines = 1)
                     }
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
+
+        // Broadcast sliding pill tabs
+        val slipCount = state.trackedSlips.size
+        val slipsLabel = if (slipCount > 0) {
+            "${s.tabTrackedSlips} (${LocalizedFormatter.formatInt(slipCount, lang)})"
+        } else s.tabTrackedSlips
+        BroadcastSegmentedToggle(
+            items = listOf(
+                s.tabTrackedBets to "reports_tab_bets",
+                slipsLabel to "reports_tab_slips"
+            ),
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
 
         when (selectedTab) {
             0 -> TrackedBetsTabContent(
@@ -217,7 +270,8 @@ private fun TrackedBetsTabContent(
                         score = stats.accuracyPercent.roundToInt(),
                         accent = ext.positive,
                         language = lang,
-                        diameter = 86.dp
+                        diameter = 88.dp,
+                        suffix = "%"
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -252,26 +306,42 @@ private fun TrackedBetsTabContent(
 
         // Calibration Curve
         item {
-            GoalBinCard {
+            GoalBinCard(accentBorderColor = ext.border) {
                 ReportsSectionHeader(s.calibrationChart, ext.positive)
                 Spacer(Modifier.height(10.dp))
-                CalibrationCanvasChart(stats.calibrationBuckets)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, ext.borderSubtle)
+                ) {
+                    Box(modifier = Modifier.padding(10.dp)) {
+                        CalibrationCanvasChart(stats.calibrationBuckets)
+                    }
+                }
             }
         }
 
-        // Saved AI Match Reports
+        // Saved AI Match Reports (distinct NO BET / Recommendation cards)
         if (state.savedReports.isNotEmpty()) {
             item { ReportsSectionHeader(s.savedReports, ext.modelAccent) }
             items(state.savedReports) { (matchTitle, report) ->
-                GoalBinCard(accentBorderColor = ext.modelAccent.copy(alpha = 0.28f)) {
+                val isNoBet = report.recommendation.contains("NO BET", ignoreCase = true) ||
+                    report.recommendation.contains("AVOID", ignoreCase = true)
+                val badgeAccent = if (isNoBet) ext.warning else ext.positive
+                val badgeBg = if (isNoBet) ext.warningContainer else ext.positiveContainer
+                GoalBinCard(accentBorderColor = badgeAccent.copy(alpha = 0.35f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(matchTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                            Text(report.recommendation, style = MaterialTheme.typography.bodySmall, color = ext.positive)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(matchTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            StatusPill(
+                                text = report.recommendation,
+                                containerColor = badgeBg,
+                                contentColor = badgeAccent
+                            )
                         }
                         IconButton(onClick = {
                             val pdf = ExportUtils.exportReportPdf(
@@ -287,8 +357,18 @@ private fun TrackedBetsTabContent(
                             )
                             ExportUtils.shareFile(context, pdf, "application/pdf", s.exportPdf)
                         }) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = s.exportPdf, tint = ext.positive)
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = s.exportPdf, tint = ext.modelAccent)
                         }
+                    }
+                    if (report.summary.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = report.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -416,7 +496,8 @@ private fun TrackedSlipsTabContent(
                         score = hitRate.roundToInt(),
                         accent = ext.positive,
                         language = lang,
-                        diameter = 86.dp
+                        diameter = 88.dp,
+                        suffix = "%"
                     )
                     Column(
                         modifier = Modifier.weight(1f),

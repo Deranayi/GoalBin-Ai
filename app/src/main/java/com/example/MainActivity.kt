@@ -49,8 +49,10 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,16 +61,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.ai.configureAppCheck
+import com.example.core.auth.attemptAutoSignIn
+import com.example.core.auth.onGoogleSignInClicked
+import com.example.core.auth.signOutWithCleanup
 import com.example.core.i18n.AppStrings
 import com.example.core.i18n.LocalAppStrings
 import com.example.ui.GoalBinViewModel
 import com.example.ui.screens.AiAssistantSheet
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MatchDetailScreen
 import com.example.ui.screens.MatchesScreen
@@ -77,6 +86,9 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SlipsScreen
 import com.example.ui.theme.GoalBinTheme
 import com.example.ui.theme.GoalBinThemeDefaults
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 
 enum class AppDestination(
     val route: String,
@@ -111,8 +123,74 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
     val selectedAnalysis by vm.selectedAnalysis.collectAsStateWithLifecycle()
     val isLoadingAnalysis by vm.isLoadingAnalysis.collectAsStateWithLifecycle()
     val aiReportState by vm.aiReportState.collectAsStateWithLifecycle()
+    val fifteenMarketState by vm.fifteenMarketState.collectAsStateWithLifecycle()
     val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
     val isChatStreaming by vm.isChatStreaming.collectAsStateWithLifecycle()
+    val isCloudSyncing by vm.isCloudSyncing.collectAsStateWithLifecycle()
+    val cloudSyncStatus by vm.cloudSyncStatus.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
+
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(runCatching { Firebase.auth.currentUser }.getOrNull()) }
+    var autoSignInChecked by remember { mutableStateOf(currentUser != null) }
+
+    LaunchedEffect(Unit) {
+        if (!autoSignInChecked) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = { user ->
+                    currentUser = user
+                    autoSignInChecked = true
+                    vm.startCloudSyncForUser(user.uid)
+                },
+                onUnauthenticated = {
+                    autoSignInChecked = true
+                }
+            )
+        } else {
+            currentUser?.uid?.let { vm.startCloudSyncForUser(it) }
+        }
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        val uid = currentUser?.uid
+        if (uid != null) {
+            vm.startCloudSyncForUser(uid)
+        } else {
+            vm.stopCloudSync()
+        }
+    }
+
+    val triggerGoogleSignIn: () -> Unit = {
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = { user ->
+                currentUser = user
+                vm.startCloudSyncForUser(user.uid)
+            },
+            onAuthError = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+
+    val triggerSignOut: () -> Unit = {
+        signOutWithCleanup(
+            credentialManager = credentialManager,
+            scope = scope,
+            onBeforeSignOut = { vm.stopCloudSync() },
+            onSignOutComplete = {
+                currentUser = null
+                vm.setGuestModeAccepted(false)
+            }
+        )
+    }
 
     var currentTab by remember { mutableStateOf(AppDestination.HOME) }
     var showAssistant by remember { mutableStateOf(false) }
@@ -125,12 +203,29 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
 
     GoalBinTheme(
         themeMode = state.settings.themeMode,
-        language = state.settings.language
+        language = state.settings.language,
+        fontScale = state.settings.fontScale,
+        useEnglishDigits = state.settings.useEnglishDigits,
+        timezoneId = state.settings.timezoneId
     ) {
         val s = LocalAppStrings.current
         val ext = GoalBinThemeDefaults.colors
-        val context = LocalContext.current
 
+        if (currentUser == null && !state.settings.guestModeAccepted) {
+            AuthScreen(
+                language = state.settings.language,
+                onGoogleAuthSuccess = { user ->
+                    currentUser = user
+                    vm.startCloudSyncForUser(user.uid)
+                },
+                onContinueAsGuest = {
+                    vm.setGuestModeAccepted(true)
+                }
+            )
+            return@GoalBinTheme
+        }
+
+        key(currentUser?.uid ?: "guest") {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
 
@@ -149,14 +244,17 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                             analysis = selectedAnalysis!!,
                             isLoadingDetail = isLoadingAnalysis,
                             aiReportState = aiReportState,
+                            fifteenMarketState = fifteenMarketState,
                             language = state.settings.language,
                             oddsFormat = state.settings.oddsFormat,
+                            defaultStakeUnit = state.settings.stakeUnit,
                             translatedTexts = state.translatedTexts,
                             isTranslating = state.isTranslating,
                             trackedPredictionKeys = state.trackedPredictionKeys,
                             onBack = { vm.clearSelectedAnalysis() },
                             onToggleFavorite = { vm.toggleFavorite(selectedAnalysis!!.fixture) },
                             onGenerateAiReport = { vm.generateAiReportForCurrent() },
+                            onGenerate15Markets = { vm.generate15MarketAnalysisForCurrent() },
                             onTrackMarket = { market ->
                                 vm.trackMarket(selectedAnalysis!!.fixture, market) { ok ->
                                     Toast.makeText(context, if (ok) s.betAddedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
@@ -277,6 +375,10 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                 )
                                 AppDestination.REPORTS -> ReportsScreen(
                                     state = state,
+                                    userEmail = currentUser?.email ?: currentUser?.displayName,
+                                    isCloudSyncing = isCloudSyncing,
+                                    onSyncNow = { vm.syncNowToCloud() },
+                                    onSignInGoogle = triggerGoogleSignIn,
                                     onDeletePrediction = { predId ->
                                         vm.deleteTrackedPrediction(predId) { ok ->
                                             Toast.makeText(context, if (ok) s.betRemovedMsg else s.cannotRemoveStarted, Toast.LENGTH_SHORT).show()
@@ -290,15 +392,24 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                 )
                                 AppDestination.SETTINGS -> SettingsScreen(
                                     state = state,
+                                    userEmail = currentUser?.email ?: currentUser?.displayName,
+                                    isCloudSyncing = isCloudSyncing,
+                                    cloudSyncStatus = cloudSyncStatus,
                                     onLanguageChange = { vm.setLanguage(it) },
                                     onThemeChange = { vm.setThemeMode(it) },
                                     onOddsFormatChange = { vm.setOddsFormat(it) },
+                                    onFontScaleChange = { vm.setFontScale(it) },
+                                    onEnglishDigitsChange = { vm.setUseEnglishDigits(it) },
+                                    onTimezoneChange = { vm.setTimezoneId(it) },
                                     onNotifChange = { key, enabled -> vm.setNotificationPref(key, enabled) },
                                     onClearCache = { vm.clearApiCache() },
                                     onRefreshProviders = {
                                         vm.refreshAll()
                                         vm.refreshProviderHealth()
-                                    }
+                                    },
+                                    onSyncNow = { vm.syncNowToCloud() },
+                                    onSignInGoogle = triggerGoogleSignIn,
+                                    onSignOut = triggerSignOut
                                 )
                             }
                         }
@@ -316,6 +427,7 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                 )
             }
         }
+        }
     }
 }
 
@@ -324,15 +436,42 @@ private fun PitchIqAiFab(
     contentDescription: String,
     onClick: () -> Unit
 ) {
-    FloatingActionButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
-        modifier = Modifier.testTag("ai_assistant_fab")
-    ) {
-        Icon(Icons.Default.AutoAwesome, contentDescription = contentDescription)
+    val ext = GoalBinThemeDefaults.colors
+    Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(ext.positive.copy(alpha = 0.34f), Color.Transparent)
+                    ),
+                    shape = androidx.compose.foundation.shape.CircleShape
+                )
+        )
+        FloatingActionButton(
+            onClick = onClick,
+            shape = androidx.compose.foundation.shape.CircleShape,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 8.dp,
+                pressedElevation = 4.dp
+            ),
+            modifier = Modifier
+                .size(56.dp)
+                .testTag("ai_assistant_fab")
+                .semantics { this.contentDescription = contentDescription }
+        ) {
+            Box(
+                modifier = Modifier.size(26.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                com.example.ui.components.FourPointSparkleIcon(
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
     }
 }
 
@@ -343,80 +482,59 @@ private fun PitchIqFloatingNavDock(
     onSelect: (AppDestination) -> Unit
 ) {
     val ext = GoalBinThemeDefaults.colors
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            tonalElevation = 4.dp,
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, ext.border)
+        androidx.compose.material3.HorizontalDivider(color = ext.border, thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppDestination.entries.forEach { dest ->
-                    val isSelected = currentTab == dest
-                    val label = destLabel(dest, strings)
-                    val iconTint by animateColorAsState(
-                        targetValue = if (isSelected) ext.positive else ext.textMuted,
-                        label = "navIconTint_${dest.route}"
-                    )
-                    val pillBg by animateColorAsState(
-                        targetValue = if (isSelected) ext.positive.copy(alpha = 0.16f) else Color.Transparent,
-                        label = "navPillBg_${dest.route}"
-                    )
-                    val interactionSource = remember { MutableInteractionSource() }
+            AppDestination.entries.forEach { dest ->
+                val isSelected = currentTab == dest
+                val label = destLabel(dest, strings)
+                val iconTint by animateColorAsState(
+                    targetValue = if (isSelected) ext.positive else ext.textMuted,
+                    label = "navIconTint_${dest.route}"
+                )
+                val interactionSource = remember { MutableInteractionSource() }
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = ripple(bounded = true, color = ext.positive),
-                                onClick = { onSelect(dest) }
-                            )
-                            .padding(vertical = 4.dp)
-                            .testTag("nav_${dest.route}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(pillBg)
-                                .padding(horizontal = 14.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
-                                contentDescription = label,
-                                tint = iconTint,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = iconTint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, color = ext.positive),
+                            onClick = { onSelect(dest) }
                         )
-                    }
+                        .padding(vertical = 4.dp)
+                        .testTag("nav_${dest.route}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = label,
+                        tint = iconTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = iconTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

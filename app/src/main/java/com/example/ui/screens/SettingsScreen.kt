@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,16 +17,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,21 +59,34 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.ThemeMode
+import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: MainUiState,
+    userEmail: String? = null,
+    isCloudSyncing: Boolean = false,
+    cloudSyncStatus: String? = null,
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onOddsFormatChange: (OddsFormat) -> Unit,
+    onFontScaleChange: (Float) -> Unit = {},
+    onEnglishDigitsChange: (Boolean) -> Unit = {},
+    onTimezoneChange: (String) -> Unit = {},
     onNotifChange: (String, Boolean) -> Unit,
     onClearCache: () -> Unit,
-    onRefreshProviders: () -> Unit = {}
+    onRefreshProviders: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onSignInGoogle: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
+    val extra = s.extras
     val ext = GoalBinThemeDefaults.colors
     val context = LocalContext.current
     val settings = state.settings
+    val lang = settings.language
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -77,12 +101,99 @@ fun SettingsScreen(
             Text(s.navSettings, style = MaterialTheme.typography.headlineMedium)
         }
 
-        // No Registration Card
+        // Account & Cloud Sync Card
         item {
-            GoalBinCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.LockOpen, contentDescription = null, tint = ext.positive)
-                    Text(s.noAuthNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            GoalBinCard(
+                accentBorderColor = if (userEmail != null) ext.positive.copy(alpha = 0.35f) else ext.border
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (userEmail != null) Icons.Default.CloudDone else Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            tint = if (userEmail != null) ext.positive else ext.info,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(extra.accountSyncTitle, style = MaterialTheme.typography.titleMedium)
+                    }
+                    StatusPill(
+                        text = when {
+                            isCloudSyncing -> extra.cloudSyncing
+                            userEmail != null -> extra.cloudSynced
+                            else -> extra.guestLocalMode
+                        },
+                        containerColor = if (userEmail != null) ext.positiveContainer else ext.infoContainer,
+                        contentColor = if (userEmail != null) ext.positive else ext.info
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                if (userEmail != null) {
+                    Text(
+                        text = "${extra.signedInAs}: $userEmail",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!cloudSyncStatus.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = cloudSyncStatus,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.positive
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = !isCloudSyncing,
+                            modifier = Modifier.weight(1f).testTag("settings_sync_now_btn")
+                        ) {
+                            if (isCloudSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(extra.syncNow, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            enabled = !isCloudSyncing,
+                            modifier = Modifier.testTag("settings_sign_out_btn")
+                        ) {
+                            Text(extra.signOut, color = ext.danger, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = extra.guestLocalDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onSignInGoogle,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_google_sign_in_btn")
+                    ) {
+                        Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(extra.signInGoogle)
+                    }
                 }
             }
         }
@@ -95,13 +206,131 @@ fun SettingsScreen(
                     Text(s.languageSetting, style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppLanguage.entries.forEach { lang ->
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AppLanguage.entries.forEach { l ->
                         FilterChip(
-                            selected = settings.language == lang,
-                            onClick = { onLanguageChange(lang) },
-                            label = { Text(lang.nativeName, maxLines = 1) },
-                            modifier = Modifier.testTag("lang_${lang.code}")
+                            selected = settings.language == l,
+                            onClick = { onLanguageChange(l) },
+                            label = { Text(l.nativeName, maxLines = 1) },
+                            modifier = Modifier.testTag("lang_${l.code}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Font Size Control
+        item {
+            GoalBinCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.FormatSize, contentDescription = null, tint = ext.positive, modifier = Modifier.size(20.dp))
+                    Text(extra.fontSizeTitle, style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                val scales = listOf(
+                    0.88f to extra.fontSmall,
+                    1.00f to extra.fontNormal,
+                    1.12f to extra.fontLarge,
+                    1.24f to extra.fontExtraLarge
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    scales.forEach { (scale, label) ->
+                        FilterChip(
+                            selected = abs(settings.fontScale - scale) < 0.03f,
+                            onClick = { onFontScaleChange(scale) },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("font_scale_${(scale * 100).toInt()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Digit Style (Local vs Always English)
+        item {
+            GoalBinCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Pin, contentDescription = null, tint = ext.info, modifier = Modifier.size(20.dp))
+                    Text(extra.digitStyleTitle, style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = !settings.useEnglishDigits,
+                        onClick = { onEnglishDigitsChange(false) },
+                        label = { Text(extra.digitsLocal, maxLines = 1) },
+                        modifier = Modifier.testTag("digits_local_chip")
+                    )
+                    FilterChip(
+                        selected = settings.useEnglishDigits,
+                        onClick = { onEnglishDigitsChange(true) },
+                        label = { Text(extra.digitsEnglish, maxLines = 1) },
+                        modifier = Modifier.testTag("digits_english_chip")
+                    )
+                }
+            }
+        }
+
+        // Timezone Region Selector
+        item {
+            GoalBinCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, tint = ext.warning, modifier = Modifier.size(20.dp))
+                        Text(extra.timezoneTitle, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = LocalizedFormatter.formatDateTime(System.currentTimeMillis(), lang),
+                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                        color = ext.positive
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = LocalizedFormatter.formatTimezoneDisplay(settings.timezoneId, lang),
+                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                    color = ext.textMuted
+                )
+                Spacer(Modifier.height(8.dp))
+                val tzOptions = listOf(
+                    "AUTO" to extra.timezoneAuto,
+                    "Asia/Tehran" to "Tehran (+03:30)",
+                    "Asia/Baghdad" to "Baghdad / Erbil (+03:00)",
+                    "Europe/London" to "London (GMT/BST)",
+                    "Europe/Berlin" to "Berlin (CET/CEST)",
+                    "UTC" to "UTC (+00:00)"
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    tzOptions.forEach { (tzId, label) ->
+                        FilterChip(
+                            selected = settings.timezoneId.equals(tzId, ignoreCase = true),
+                            onClick = { onTimezoneChange(tzId) },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("tz_${tzId.lowercase().replace('/', '_')}")
                         )
                     }
                 }
@@ -138,7 +367,7 @@ fun SettingsScreen(
             GoalBinCard {
                 Text(s.oddsFormatSetting, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         OddsFormat.DECIMAL to s.oddsDecimal,
                         OddsFormat.FRACTIONAL to s.oddsFractional,

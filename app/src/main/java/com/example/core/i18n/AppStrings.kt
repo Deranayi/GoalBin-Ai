@@ -287,6 +287,16 @@ data class AppStrings(
 ) {
     val standings: StandingsStrings
         get() = standingsStringsFor(language)
+
+    val extras: ExtraStrings
+        get() = extraStringsFor(language)
+
+    val aiWinLabel: String
+        get() = when (language) {
+            AppLanguage.ENGLISH -> "AI Win"
+            AppLanguage.PERSIAN -> "برد مدل"
+            AppLanguage.SORANI -> "بردنەوەی مۆدێل"
+        }
 }
 
 private val EnglishStandingsStrings = StandingsStrings(

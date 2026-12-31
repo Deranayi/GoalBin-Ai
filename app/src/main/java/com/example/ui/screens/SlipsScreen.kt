@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,13 +24,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -38,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -63,10 +73,11 @@ import com.example.domain.model.BettingSlip
 import com.example.domain.model.SelectionSettlement
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
+import com.example.ui.components.BroadcastSegmentedToggle
 import com.example.ui.components.DashedTicketDivider
 import com.example.ui.components.DualConfidenceMeters
-import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.GoalBinCard
+import com.example.ui.components.IsometricPitchEmptyState
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.GoalBinThemeDefaults
@@ -87,6 +98,7 @@ fun SlipsScreen(
 
     var modeTab by remember { mutableIntStateOf(0) } // 0=Today, 1=Archive
     var selectedTier by remember { mutableStateOf(SlipTier.SAFE) }
+    var expandedArchiveIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val tierSlips = state.slips.filter { it.tier == selectedTier }
     val todaySlip = tierSlips.firstOrNull()
@@ -108,8 +120,8 @@ fun SlipsScreen(
                 if (state.slips.isNotEmpty()) {
                     StatusPill(
                         text = LocalizedFormatter.formatInt(state.slips.size, lang),
-                        containerColor = ext.positiveContainer,
-                        contentColor = ext.positive
+                        containerColor = ext.modelContainer,
+                        contentColor = ext.modelAccent
                     )
                 }
             }
@@ -131,53 +143,24 @@ fun SlipsScreen(
             }
         }
 
-        // PitchIQ Pill Segmented Control (Today / Archive)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, ext.border)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(s.todaySlips, s.historySlips).forEachIndexed { idx, label ->
-                    val selected = modeTab == idx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .clickable { modeTab = idx },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+        // Broadcast Sliding Toggle (Today / Archive)
+        BroadcastSegmentedToggle(
+            items = listOf(
+                s.todaySlips to "slips_mode_today",
+                s.historySlips to "slips_mode_archive"
+            ),
+            selectedIndex = modeTab,
+            onSelect = { idx ->
+                modeTab = idx
+                if (idx == 1 && expandedArchiveIds.isEmpty()) {
+                    state.slips.firstOrNull()?.id?.let { expandedArchiveIds = setOf(it) }
                 }
-            }
-        }
+            },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
 
         if (modeTab == 0) {
             Spacer(Modifier.height(10.dp))
-            // PitchIQ Pill Tier Selector
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -198,7 +181,7 @@ fun SlipsScreen(
                             .heightIn(min = 48.dp)
                             .testTag("slip_tier_${tier.name.lowercase()}"),
                         shape = RoundedCornerShape(50),
-                        color = if (selected) tierColor.copy(alpha = 0.18f)
+                        color = if (selected) tierColor.copy(alpha = 0.16f)
                         else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             width = 1.dp,
@@ -233,28 +216,31 @@ fun SlipsScreen(
         ) {
             if (displayedSlips.isEmpty()) {
                 item {
-                    EmptyAnalyticsState(
+                    IsometricPitchEmptyState(
                         title = s.noBetTitle,
-                        body = s.insufficientMatchesBody
+                        body = s.insufficientMatchesBody,
+                        actionLabel = s.generateSlips,
+                        onAction = onRegenerateSlips
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = onRegenerateSlips,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("generate_slips_btn")
-                    ) {
-                        Text(s.generateSlips, fontWeight = FontWeight.Bold)
-                    }
                 }
             } else {
-                items(displayedSlips, key = { it.id }) { slip ->
+                itemsIndexed(displayedSlips, key = { _, it -> it.id }) { index, slip ->
+                    val isArchive = modeTab == 1
+                    val isExpanded = if (!isArchive) true else (slip.id in expandedArchiveIds || (expandedArchiveIds.isEmpty() && index == 0))
+
                     FullSlipCard(
                         slip = slip,
                         language = lang,
                         oddsFormat = oddsFormat,
+                        collapsible = isArchive,
+                        expanded = isExpanded,
+                        onToggleExpand = {
+                            expandedArchiveIds = if (isExpanded) {
+                                expandedArchiveIds - slip.id
+                            } else {
+                                expandedArchiveIds + slip.id
+                            }
+                        },
                         onTrack = { onTrackSlip(slip.id) },
                         onUntrack = { onUntrackSlip(slip.id) },
                         onCopy = {
@@ -293,7 +279,7 @@ fun SlipsScreen(
                     )
                 }
                 item {
-                    GoalBinCard(accentBorderColor = ext.warning.copy(alpha = 0.28f)) {
+                    GoalBinCard(accentBorderColor = ext.warning.copy(alpha = 0.25f)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top
@@ -323,6 +309,9 @@ private fun FullSlipCard(
     slip: BettingSlip,
     language: AppLanguage,
     oddsFormat: OddsFormat,
+    collapsible: Boolean,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     onTrack: () -> Unit,
     onUntrack: () -> Unit,
     onCopy: () -> Unit,
@@ -342,259 +331,320 @@ private fun FullSlipCard(
     val allPending = slip.selections.all { it.settlement == SelectionSettlement.PENDING }
     val canUntrack = allPending && (earliestKickoff == null || earliestKickoff > now)
 
-    GoalBinCard(accentBorderColor = tierColor.copy(alpha = 0.38f)) {
+    val gradientBorder = Brush.linearGradient(
+        colors = listOf(
+            tierColor.copy(alpha = 0.65f),
+            ext.modelAccent.copy(alpha = 0.42f),
+            ext.border
+        )
+    )
+
+    GoalBinCard(accentBorderBrush = gradientBorder) {
+        // Card Header (tappable in Archive mode to collapse/compare)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (collapsible) Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onToggleExpand)
+                        .heightIn(min = 48.dp)
+                    else Modifier
+                ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
                 StatusPill(
                     text = "$tierLabel v${LocalizedFormatter.formatInt(slip.version, language)}",
-                    containerColor = tierColor.copy(alpha = 0.18f),
+                    containerColor = tierColor.copy(alpha = 0.16f),
                     contentColor = tierColor
                 )
                 Text(
                     slip.dateKey,
                     style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                    color = ext.textMuted
+                    color = ext.textMuted,
+                    maxLines = 1
                 )
             }
-            StatusPill(
-                text = if (slip.isSimulation) s.simulationBadge else s.bookmakerReadyBadge,
-                containerColor = ext.modelContainer,
-                contentColor = ext.modelAccent
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusPill(
+                    text = if (slip.isSimulation) s.simulationBadge else s.bookmakerReadyBadge,
+                    containerColor = ext.modelContainer,
+                    contentColor = ext.modelAccent
+                )
+                if (collapsible) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = ext.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
 
-        Spacer(Modifier.height(14.dp))
-
-        if (slip.isNoBet) {
-            StatusPill(s.noBetTitle, ext.warningContainer, ext.warning)
+        // Compact Summary Row when collapsed in Archive
+        if (collapsible && !expanded && !slip.isNoBet) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                DynamicTextLocalizer.noBetReason(slip.noBetReason, s),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                s.insufficientMatchesBody,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            slip.selections.forEachIndexed { idx, sel ->
-                val mLoc = DynamicTextLocalizer.marketName(sel.marketKey, sel.marketName, s)
-                val sLoc = DynamicTextLocalizer.selectionLabel(sel.marketKey, sel.selectionKey, sel.selectionLabel, s)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    // PitchIQ emerald leg index accent bar
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 3.dp)
-                            .width(3.dp)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(tierColor.copy(alpha = 0.7f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${LocalizedFormatter.formatInt(slip.selections.size, language)} ${s.evtMatches}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "@ ${slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—"}",
+                        style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                        color = tierColor
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Text(
+                        text = slip.combinedProbability?.let { LocalizedFormatter.formatPercent(it * 100, language) } ?: "—",
+                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column {
+                Spacer(Modifier.height(14.dp))
+
+                if (slip.isNoBet) {
+                    StatusPill(s.noBetTitle, ext.warningContainer, ext.warning)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        DynamicTextLocalizer.noBetReason(slip.noBetReason, s),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        s.insufficientMatchesBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    // Sleek hairline-divided leg rows (exact reference mockup layout)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        slip.selections.forEachIndexed { idx, sel ->
+                            val mLoc = DynamicTextLocalizer.marketName(sel.marketKey, sel.marketName, s)
+                            val sLoc = DynamicTextLocalizer.selectionLabel(sel.marketKey, sel.selectionKey, sel.selectionLabel, s)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    RiskBadge(sel.riskLevel)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "$sLoc @ ${LocalizedFormatter.formatOdds(sel.oddsUsed, oddsFormat, language)}",
+                                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
+                                        color = tierColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        "$mLoc · ${LocalizedFormatter.formatPercent(sel.estimatedProbability * 100, language)}",
+                                        style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    DynamicTextLocalizer.slipRationale(slip.tier, sel.estimatedProbability, sel.dataConfidence, sel.oddsUsed, s),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                DualConfidenceMeters(sel.predictionConfidence, sel.dataConfidence, language)
+                            }
+                            if (idx < slip.selections.lastIndex) {
+                                androidx.compose.material3.HorizontalDivider(color = ext.borderSubtle)
+                            }
+                        }
+                    }
+
+                    slip.correlationWarning?.let { warn ->
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ext.warningContainer
+                        ) {
+                            Text(
+                                "⚠ ${DynamicTextLocalizer.correlationWarning(warn, s)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.warning,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    DashedTicketDivider(color = tierColor.copy(alpha = 0.32f))
+                    Spacer(Modifier.height(12.dp))
+
+                    // Split Combined Odds & Joint Prob Summary Box
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, ext.border)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Text(s.combinedOdds, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                                 Text(
-                                    "${LocalizedFormatter.formatInt(idx + 1, language)}. ${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                                Text(
-                                    "${sel.leagueName} · $mLoc",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.textMuted
+                                    slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—",
+                                    style = MaterialTheme.typography.headlineSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
+                                    color = tierColor
                                 )
                             }
-                            RiskBadge(sel.riskLevel)
+                            VerticalDivider(modifier = Modifier.height(34.dp), color = ext.borderSubtle)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text(s.combinedProb, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+                                Text(
+                                    slip.combinedProbability?.let { LocalizedFormatter.formatPercent(it * 100, language) } ?: "—",
+                                    style = MaterialTheme.typography.headlineSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    when {
+                        slip.isTracked && canUntrack -> OutlinedButton(
+                            onClick = onUntrack,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("untrack_slip_${slip.id}")
                         ) {
-                            Text(
-                                sLoc,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = tierColor
-                            )
-                            StatusPill(
-                                text = "@ ${LocalizedFormatter.formatOdds(sel.oddsUsed, oddsFormat, language)} · ${LocalizedFormatter.formatPercent(sel.estimatedProbability * 100, language)}",
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            )
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = ext.danger)
+                            Spacer(Modifier.size(6.dp))
+                            Text("${s.slipTracked} · ${s.removeSlip}", color = ext.danger, fontWeight = FontWeight.SemiBold)
                         }
-                        Text(
-                            DynamicTextLocalizer.slipRationale(slip.tier, sel.estimatedProbability, sel.dataConfidence, sel.oddsUsed, s),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        DualConfidenceMeters(sel.predictionConfidence, sel.dataConfidence, language)
+                        slip.isTracked && !canUntrack -> Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(50),
+                            color = ext.infoContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.info)
+                                Spacer(Modifier.size(6.dp))
+                                Text(s.slipLockedStarted, style = MaterialTheme.typography.labelMedium, color = ext.info)
+                            }
+                        }
+                        else -> Button(
+                            onClick = onTrack,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("track_slip_${slip.id}")
+                        ) {
+                            Icon(Icons.Default.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(s.trackSlip, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                if (idx < slip.selections.lastIndex) {
-                    Spacer(Modifier.height(14.dp))
-                }
-            }
 
-            slip.correlationWarning?.let { warn ->
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ext.warningContainer
-                ) {
-                    Text(
-                        "⚠ ${DynamicTextLocalizer.correlationWarning(warn, s)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.warning,
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onCopy,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, ext.border),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            DashedTicketDivider(color = tierColor.copy(alpha = 0.32f))
-            Spacer(Modifier.height(12.dp))
-
-            // Ticket Odds & Probability Summary Strip
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, ext.borderSubtle)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(s.combinedOdds, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                        Text(
-                            slip.combinedOdds?.let { LocalizedFormatter.formatDecimal(it, language) } ?: "—",
-                            style = MaterialTheme.typography.headlineSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                            color = tierColor
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(s.combinedProb, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                        Text(
-                            slip.combinedProbability?.let { LocalizedFormatter.formatPercent(it * 100, language) } ?: "—",
-                            style = MaterialTheme.typography.headlineSmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            when {
-                slip.isTracked && canUntrack -> OutlinedButton(
-                    onClick = onUntrack,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("untrack_slip_${slip.id}")
-                ) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = ext.danger)
-                    Spacer(Modifier.size(6.dp))
-                    Text("${s.slipTracked} · ${s.removeSlip}", color = ext.danger, fontWeight = FontWeight.SemiBold)
-                }
-                slip.isTracked && !canUntrack -> Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(50),
-                    color = ext.infoContainer
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = ext.info)
-                        Spacer(Modifier.size(6.dp))
-                        Text(s.slipLockedStarted, style = MaterialTheme.typography.labelMedium, color = ext.info)
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text(s.copy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onShareImage,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, ext.border),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text(s.shareImage, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onExportPdf,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, ext.border),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("PDF", maxLines = 1)
                     }
                 }
-                else -> Button(
-                    onClick = onTrack,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = tierColor,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("track_slip_${slip.id}")
-                ) {
-                    Icon(Icons.Default.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(s.trackSlip, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = onCopy,
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, ext.border),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(4.dp))
-                Text(s.copy, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = onShareImage,
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, ext.border),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(4.dp))
-                Text(s.shareImage, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = onExportPdf,
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, ext.border),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(4.dp))
-                Text("PDF", maxLines = 1)
             }
         }
     }

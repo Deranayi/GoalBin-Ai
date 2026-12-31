@@ -248,6 +248,53 @@ class GoalBinRepository(
         return true
     }
 
+    suspend fun upsertSyncedPredictions(records: List<PredictionRecord>) {
+        records.forEach { pred ->
+            dao.insertPredictionImmutable(
+                PredictionEntity(
+                    id = pred.id,
+                    fixtureId = pred.fixtureId,
+                    homeTeam = pred.homeTeam,
+                    awayTeam = pred.awayTeam,
+                    leagueName = pred.leagueName,
+                    marketKey = pred.marketKey,
+                    marketName = pred.marketName,
+                    selectionKey = pred.selectionKey,
+                    selectionLabel = pred.selectionLabel,
+                    originalProbability = pred.originalProbability,
+                    originalOdds = pred.originalOdds,
+                    fairOdds = pred.fairOdds,
+                    originalEv = pred.originalEv,
+                    predictionConfidence = pred.predictionConfidence,
+                    dataConfidence = pred.dataConfidence,
+                    dataSources = pred.dataSources,
+                    modelVersion = pred.modelVersion,
+                    aiExplanation = pred.aiExplanation,
+                    settlement = pred.settlement.name,
+                    createdAtUtc = pred.createdAtUtc,
+                    kickoffUtc = pred.kickoffUtc
+                )
+            )
+            if (pred.settlement != SelectionSettlement.PENDING) {
+                dao.settlePrediction(pred.id, pred.settlement.name)
+            }
+        }
+    }
+
+    suspend fun upsertSyncedSlips(slips: List<BettingSlip>) {
+        slips.forEach { slip ->
+            saveSlip(slip)
+            if (slip.isTracked) {
+                dao.updateSlipTracked(
+                    slipId = slip.id,
+                    tracked = true,
+                    trackedAtUtc = slip.trackedAtUtc ?: slip.updatedAtUtc,
+                    nowUtc = slip.updatedAtUtc
+                )
+            }
+        }
+    }
+
     suspend fun getCachedTranslations(keys: List<String>, langCode: String): Map<String, String> {
         if (keys.isEmpty()) return emptyMap()
         return dao.getTranslations(keys, langCode).associate { it.cacheKey to it.translatedText }

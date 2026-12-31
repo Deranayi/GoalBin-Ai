@@ -13,14 +13,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.AppStrings
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.stringsFor
 
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
@@ -94,7 +97,7 @@ private val GoalBinDarkColorScheme = darkColorScheme(
     tertiary = IndigoModel,
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = IndigoContainer,
-    onTertiaryContainer = Color(0xFFC7D2FE),
+    onTertiaryContainer = Color(0xFFDDD6FE),
     background = NavyDeep,
     onBackground = TextPrimaryDark,
     surface = NavySurface,
@@ -105,7 +108,7 @@ private val GoalBinDarkColorScheme = darkColorScheme(
     surfaceContainerLow = NavySurface,
     surfaceContainer = NavyCard,
     surfaceContainerHigh = NavyCardElevated,
-    surfaceContainerHighest = Color(0xFF1B2A23),
+    surfaceContainerHighest = Color(0xFF1C2823),
     outline = NavyBorder,
     outlineVariant = NavyBorderSubtle,
     error = CrimsonRisk,
@@ -157,8 +160,15 @@ val GoalBinShapes = Shapes(
 fun GoalBinTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
     language: AppLanguage = AppLanguage.ENGLISH,
+    fontScale: Float = 1.0f,
+    useEnglishDigits: Boolean = false,
+    timezoneId: String = "AUTO",
     content: @Composable () -> Unit
 ) {
+    // Keep formatter globals synchronized with user preferences
+    LocalizedFormatter.alwaysEnglishDigits = useEnglishDigits
+    LocalizedFormatter.activeTimeZoneId = timezoneId
+
     val darkTheme = when (themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
@@ -169,6 +179,11 @@ fun GoalBinTheme(
     val layoutDirection = if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val typography = goalBinTypography(isRtlScript = language.isRtl)
     val strings: AppStrings = stringsFor(language)
+    val currentDensity = LocalDensity.current
+    val scaledDensity = Density(
+        density = currentDensity.density,
+        fontScale = (currentDensity.fontScale * fontScale.coerceIn(0.85f, 1.30f))
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -184,6 +199,7 @@ fun GoalBinTheme(
     }
 
     CompositionLocalProvider(
+        LocalDensity provides scaledDensity,
         LocalLayoutDirection provides layoutDirection,
         LocalGoalBinColors provides extendedColors,
         LocalAppStrings provides strings

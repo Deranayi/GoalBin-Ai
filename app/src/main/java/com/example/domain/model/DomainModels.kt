@@ -345,3 +345,22 @@ data class ChatMessage(
     val timestampUtc: Long,
     val isError: Boolean = false
 )
+
+data class AiMarketPrediction(
+    val marketName: String,
+    val selection: String,
+    val modelProbPercent: Double,
+    val fairOdds: Double,
+    val confidence: Int,
+    val riskLevel: String,
+    val reasoning: String
+)
+
+data class AiFifteenMarketOutput(
+    val fixtureId: String,
+    val overview: String,
+    val markets: List<AiMarketPrediction>,
+    val languageCode: String,
+    val generatedAtUtc: Long,
+    val modelUsed: String
+)

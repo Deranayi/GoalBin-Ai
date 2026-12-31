@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "PredictionLogEntry": {
+      "title": "PredictionLogEntry",
+      "description": "User-tracked pre-match prediction record synced for real Brier score and calibration tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "fixtureId": { "type": "string", "description": "Match fixture identifier." },
+        "homeTeam": { "type": "string" },
+        "awayTeam": { "type": "string" },
+        "leagueName": { "type": "string" },
+        "marketKey": { "type": "string" },
+        "marketName": { "type": "string" },
+        "selectionKey": { "type": "string" },
+        "selectionLabel": { "type": "string" },
+        "originalProbability": { "type": "number" },
+        "fairOdds": { "type": "number" },
+        "originalOdds": { "type": "number" },
+        "originalEv": { "type": "number" },
+        "predictionConfidence": { "type": "integer" },
+        "dataConfidence": { "type": "integer" },
+        "dataSources": { "type": "string" },
+        "modelVersion": { "type": "string" },
+        "settlement": {
+          "type": "string",
+          "enum": ["PENDING", "WON", "LOST", "VOID", "HALF_WON", "HALF_LOST"]
+        },
+        "kickoffUtc": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "fixtureId", "homeTeam", "awayTeam", "leagueName",
+        "marketKey", "marketName", "selectionKey", "selectionLabel",
+        "originalProbability", "fairOdds", "predictionConfidence", "dataConfidence",
+        "dataSources", "modelVersion", "settlement", "kickoffUtc", "createdAt", "updatedAt"
+      ]
+    },
+    "TrackedSlipEntry": {
+      "title": "TrackedSlipEntry",
+      "description": "User-tracked multi-leg betting slip synced for portfolio monitoring.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "tier": { "type": "string", "enum": ["SAFE", "NORMAL", "RISKY"] },
+        "version": { "type": "integer" },
+        "combinedOdds": { "type": "number" },
+        "combinedProbability": { "type": "number" },
+        "simulation": { "type": "boolean" },
+        "noBet": { "type": "boolean" },
+        "tracked": { "type": "boolean" },
+        "simulatedStake": { "type": "number" },
+        "simulatedProfitLoss": { "type": "number" },
+        "earliestKickoffUtc": { "type": "integer" },
+        "selections": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "dateKey", "tier", "version", "simulation", "noBet",
+        "tracked", "simulatedStake", "earliestKickoffUtc", "selections", "createdAt", "updatedAt"
+      ]
+    },
+    "UserPreferenceDoc": {
+      "title": "UserPreferenceDoc",
+      "description": "User display and localization preferences synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "languageCode": { "type": "string", "enum": ["en", "fa", "ckb"] },
+        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"] },
+        "oddsFormat": { "type": "string", "enum": ["DECIMAL", "FRACTIONAL", "AMERICAN"] },
+        "fontScale": { "type": "number" },
+        "useEnglishDigits": { "type": "boolean" },
+        "timezoneId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "languageCode", "themeMode", "oddsFormat", "fontScale", "useEnglishDigits", "timezoneId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/predictions/{predId}": {
+      "schema": { "$ref": "PredictionLogEntry" },
+      "description": "Per-user immutable pre-match prediction log entries (deletable only while PENDING)."
+    },
+    "/users/{userId}/slips/{slipId}": {
+      "schema": { "$ref": "TrackedSlipEntry" },
+      "description": "Per-user tracked multi-leg betting slips."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "UserPreferenceDoc" },
+      "description": "Per-user synced app preferences."
+    }
+  }
+}

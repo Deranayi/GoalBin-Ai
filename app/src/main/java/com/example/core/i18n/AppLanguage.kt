@@ -28,6 +28,33 @@ enum class AppLanguage(
 enum class OddsFormat { DECIMAL, FRACTIONAL, AMERICAN }
 
 object LocalizedFormatter {
+    @Volatile
+    var alwaysEnglishDigits: Boolean = false
+
+    @Volatile
+    var activeTimeZoneId: String = "AUTO"
+
+    fun resolveTimeZone(overrideId: String? = null): TimeZone {
+        val target = overrideId ?: activeTimeZoneId
+        return if (target.isBlank() || target.equals("AUTO", ignoreCase = true)) {
+            TimeZone.getDefault()
+        } else {
+            TimeZone.getTimeZone(target)
+        }
+    }
+
+    fun formatTimezoneDisplay(tzId: String, language: AppLanguage): String {
+        val tz = resolveTimeZone(tzId)
+        val offsetMillis = tz.getOffset(System.currentTimeMillis())
+        val totalMinutes = offsetMillis / 60_000
+        val sign = if (totalMinutes >= 0) "+" else "-"
+        val hours = abs(totalMinutes) / 60
+        val mins = abs(totalMinutes) % 60
+        val offsetStr = String.format(Locale.US, "UTC%s%02d:%02d", sign, hours, mins)
+        val label = if (tzId.equals("AUTO", ignoreCase = true)) tz.id else tzId
+        return localizeDigits("$label ($offsetStr)", language)
+    }
+
     fun formatPercent(value: Double, language: AppLanguage, decimals: Int = 1): String {
         val clamped = value.coerceIn(0.0, 100.0)
         val raw = String.format(Locale.US, "%.${decimals}f%%", clamped)
@@ -82,24 +109,24 @@ object LocalizedFormatter {
 
     fun formatLocalTime(utcMillis: Long, language: AppLanguage): String {
         val fmt = SimpleDateFormat("HH:mm", Locale.US)
-        fmt.timeZone = TimeZone.getDefault()
+        fmt.timeZone = resolveTimeZone()
         return localizeDigits(fmt.format(Date(utcMillis)), language)
     }
 
     fun formatLocalDate(utcMillis: Long, language: AppLanguage): String {
         val fmt = SimpleDateFormat("EEE, dd MMM", Locale.US)
-        fmt.timeZone = TimeZone.getDefault()
+        fmt.timeZone = resolveTimeZone()
         return localizeDigits(fmt.format(Date(utcMillis)), language)
     }
 
     fun formatDateTime(utcMillis: Long, language: AppLanguage): String {
         val fmt = SimpleDateFormat("dd MMM • HH:mm", Locale.US)
-        fmt.timeZone = TimeZone.getDefault()
+        fmt.timeZone = resolveTimeZone()
         return localizeDigits(fmt.format(Date(utcMillis)), language)
     }
 
     fun localizeDigits(input: String, language: AppLanguage): String {
-        if (language == AppLanguage.ENGLISH) return input
+        if (alwaysEnglishDigits || language == AppLanguage.ENGLISH) return input
         val targetDigits = if (language == AppLanguage.PERSIAN) {
             charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
         } else {

@@ -44,8 +44,10 @@ import com.example.core.i18n.LocalizedFormatter
 import com.example.domain.model.FixtureSummary
 import com.example.ui.FixtureFilter
 import com.example.ui.MainUiState
+import com.example.ui.components.BroadcastSegmentedToggle
 import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.FixtureRowCard
+import com.example.ui.components.IsometricPitchEmptyState
 import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StandingsSection
 import com.example.ui.components.StatusPill
@@ -107,55 +109,18 @@ fun MatchesScreen(
             }
         }
 
-        // PitchIQ Pill Segmented Toggle: Matches | Standings
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, ext.border)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    Triple(false, s.standings.tabFixtures, "matches_tab_fixtures"),
-                    Triple(true, s.standings.tabStandings, "matches_tab_standings")
-                ).forEach { (isStandingsTab, label, tag) ->
-                    val selected = showingStandings == isStandingsTab
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .clickable { onSetShowStandings(isStandingsTab) }
-                            .testTag(tag),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
+        // Broadcast sliding pill toggle: Matches | Standings
+        BroadcastSegmentedToggle(
+            items = listOf(
+                s.standings.tabFixtures to "matches_tab_fixtures",
+                s.standings.tabStandings to "matches_tab_standings"
+            ),
+            selectedIndex = if (showingStandings) 1 else 0,
+            onSelect = { idx -> onSetShowStandings(idx == 1) },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (showingStandings) {
             StandingsSection(
@@ -173,26 +138,52 @@ fun MatchesScreen(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = { Text(s.searchPlaceholder) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = s.searchPlaceholder) },
+                placeholder = {
+                    Text(
+                        s.searchPlaceholder,
+                        color = ext.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = s.searchPlaceholder,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = s.close)
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = s.close,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(22.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedBorderColor = ext.positive.copy(alpha = 0.65f),
+                    unfocusedBorderColor = ext.border,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    cursorColor = ext.positive
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .testTag("matches_search_input")
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
-            // Status filter chips
+            // Status filter pill row
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -205,33 +196,33 @@ fun MatchesScreen(
                     FixtureFilter.FAVORITES to s.favorites
                 )
                 items(filters) { (filter, label) ->
-                    FilterChip(
+                    ObsidianFilterPill(
+                        label = label,
                         selected = state.activeFilter == filter,
                         onClick = { onFilterChange(filter) },
-                        label = { Text(label) },
                         modifier = Modifier.testTag("filter_${filter.name.lowercase()}")
                     )
                 }
             }
 
-            // League filter row
+            // League filter pill row
             if (availableLeagues.size > 1) {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item {
-                        FilterChip(
+                        ObsidianFilterPill(
+                            label = s.all,
                             selected = state.selectedLeagueSlug == null,
-                            onClick = { onLeagueChange(null) },
-                            label = { Text(s.all) }
+                            onClick = { onLeagueChange(null) }
                         )
                     }
                     items(availableLeagues, key = { it.first }) { (slug, name) ->
-                        FilterChip(
+                        ObsidianFilterPill(
+                            label = name,
                             selected = state.selectedLeagueSlug == slug,
-                            onClick = { onLeagueChange(if (state.selectedLeagueSlug == slug) null else slug) },
-                            label = { Text(name) }
+                            onClick = { onLeagueChange(if (state.selectedLeagueSlug == slug) null else slug) }
                         )
                     }
                 }
@@ -239,16 +230,18 @@ fun MatchesScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (state.isSyncing && fixtures.isEmpty()) {
                     items(5) { ShimmerSkeletonCard() }
                 } else if (fixtures.isEmpty()) {
                     item {
-                        EmptyAnalyticsState(
+                        IsometricPitchEmptyState(
                             title = s.noMatchesTitle,
-                            body = s.noMatchesBody
+                            body = s.noMatchesBody,
+                            actionLabel = s.refresh,
+                            onAction = onRefresh
                         )
                     }
                 } else {
@@ -267,3 +260,41 @@ fun MatchesScreen(
         }
     }
 }
+
+@Composable
+private fun ObsidianFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = GoalBinThemeDefaults.colors
+    val bg = if (selected) ext.positiveContainer else MaterialTheme.colorScheme.surfaceVariant
+    val borderColor = if (selected) ext.positive.copy(alpha = 0.85f) else ext.border
+    val textColor = if (selected) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = bg,
+            border = BorderStroke(if (selected) 1.2.dp else 1.dp, borderColor)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            )
+        }
+    }
+}
+

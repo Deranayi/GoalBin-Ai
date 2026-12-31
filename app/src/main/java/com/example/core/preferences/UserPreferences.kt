@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.i18n.AppLanguage
@@ -26,7 +27,11 @@ data class UserSettings(
     val notifMatchStart: Boolean = true,
     val notifLineups: Boolean = true,
     val notifOddsMove: Boolean = true,
-    val notifResults: Boolean = true
+    val notifResults: Boolean = true,
+    val fontScale: Float = 1.0f,
+    val useEnglishDigits: Boolean = false,
+    val timezoneId: String = "AUTO",
+    val guestModeAccepted: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -41,6 +46,10 @@ class UserPreferencesRepository(private val context: Context) {
         val NOTIF_LINEUPS = booleanPreferencesKey("notif_lineups")
         val NOTIF_ODDS_MOVE = booleanPreferencesKey("notif_odds_move")
         val NOTIF_RESULTS = booleanPreferencesKey("notif_results")
+        val FONT_SCALE = floatPreferencesKey("font_scale")
+        val USE_ENGLISH_DIGITS = booleanPreferencesKey("use_english_digits")
+        val TIMEZONE_ID = stringPreferencesKey("timezone_id")
+        val GUEST_MODE_ACCEPTED = booleanPreferencesKey("guest_mode_accepted")
     }
 
     val settingsFlow: Flow<UserSettings> = context.goalBinDataStore.data.map { prefs ->
@@ -58,7 +67,11 @@ class UserPreferencesRepository(private val context: Context) {
             notifMatchStart = prefs[Keys.NOTIF_MATCH_START] ?: true,
             notifLineups = prefs[Keys.NOTIF_LINEUPS] ?: true,
             notifOddsMove = prefs[Keys.NOTIF_ODDS_MOVE] ?: true,
-            notifResults = prefs[Keys.NOTIF_RESULTS] ?: true
+            notifResults = prefs[Keys.NOTIF_RESULTS] ?: true,
+            fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.30f),
+            useEnglishDigits = prefs[Keys.USE_ENGLISH_DIGITS] ?: false,
+            timezoneId = prefs[Keys.TIMEZONE_ID] ?: "AUTO",
+            guestModeAccepted = prefs[Keys.GUEST_MODE_ACCEPTED] ?: false
         )
     }
 
@@ -88,5 +101,21 @@ class UserPreferencesRepository(private val context: Context) {
                 "results" -> prefs[Keys.NOTIF_RESULTS] = enabled
             }
         }
+    }
+
+    suspend fun setFontScale(scale: Float) {
+        context.goalBinDataStore.edit { it[Keys.FONT_SCALE] = scale.coerceIn(0.85f, 1.30f) }
+    }
+
+    suspend fun setUseEnglishDigits(enabled: Boolean) {
+        context.goalBinDataStore.edit { it[Keys.USE_ENGLISH_DIGITS] = enabled }
+    }
+
+    suspend fun setTimezoneId(tzId: String) {
+        context.goalBinDataStore.edit { it[Keys.TIMEZONE_ID] = tzId.ifBlank { "AUTO" } }
+    }
+
+    suspend fun setGuestModeAccepted(accepted: Boolean) {
+        context.goalBinDataStore.edit { it[Keys.GUEST_MODE_ACCEPTED] = accepted }
     }
 }

@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSettlement(s) {
+      return s in ['PENDING', 'WON', 'LOST', 'VOID', 'HALF_WON', 'HALF_LOST'];
+    }
+
+    function isValidPrediction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.fixtureId is string && data.fixtureId.size() >= 1 && data.fixtureId.size() <= 128 &&
+        data.homeTeam is string && data.homeTeam.size() >= 1 && data.homeTeam.size() <= 120 &&
+        data.awayTeam is string && data.awayTeam.size() >= 1 && data.awayTeam.size() <= 120 &&
+        data.leagueName is string && data.leagueName.size() >= 1 && data.leagueName.size() <= 120 &&
+        data.marketKey is string && data.marketKey.size() <= 64 &&
+        data.marketName is string && data.marketName.size() >= 1 && data.marketName.size() <= 120 &&
+        data.selectionKey is string && data.selectionKey.size() <= 64 &&
+        data.selectionLabel is string && data.selectionLabel.size() >= 1 && data.selectionLabel.size() <= 120 &&
+        data.originalProbability is number && data.originalProbability >= 0 && data.originalProbability <= 1 &&
+        data.fairOdds is number && data.fairOdds >= 1.0 && data.fairOdds <= 1000.0 &&
+        (!('originalOdds' in data) || (data.originalOdds is number && data.originalOdds >= 1.0 && data.originalOdds <= 1000.0)) &&
+        (!('originalEv' in data) || (data.originalEv is number && data.originalEv >= -10.0 && data.originalEv <= 100.0)) &&
+        data.predictionConfidence is int && data.predictionConfidence >= 0 && data.predictionConfidence <= 100 &&
+        data.dataConfidence is int && data.dataConfidence >= 0 && data.dataConfidence <= 100 &&
+        data.dataSources is string && data.dataSources.size() <= 240 &&
+        data.modelVersion is string && data.modelVersion.size() <= 80 &&
+        data.settlement is string && isValidSettlement(data.settlement) &&
+        data.kickoffUtc is int && data.kickoffUtc > 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSlip(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.dateKey is string && data.dateKey.size() >= 4 && data.dateKey.size() <= 32 &&
+        data.tier is string && data.tier in ['SAFE', 'NORMAL', 'RISKY'] &&
+        data.version is int && data.version >= 1 && data.version <= 1000 &&
+        (!('combinedOdds' in data) || (data.combinedOdds is number && data.combinedOdds >= 1.0 && data.combinedOdds <= 100000.0)) &&
+        (!('combinedProbability' in data) || (data.combinedProbability is number && data.combinedProbability >= 0 && data.combinedProbability <= 1.0)) &&
+        data.simulation is bool &&
+        data.noBet is bool &&
+        data.tracked is bool &&
+        data.simulatedStake is number && data.simulatedStake >= 0 && data.simulatedStake <= 1000000.0 &&
+        (!('simulatedProfitLoss' in data) || (data.simulatedProfitLoss is number && data.simulatedProfitLoss >= -1000000.0 && data.simulatedProfitLoss <= 10000000.0)) &&
+        data.earliestKickoffUtc is int && data.earliestKickoffUtc >= 0 &&
+        data.selections is list && data.selections.size() <= 10 &&
+        (data.selections.size() == 0 || data.selections[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPreference(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.languageCode is string && data.languageCode in ['en', 'fa', 'ckb'] &&
+        data.themeMode is string && data.themeMode in ['DARK', 'LIGHT', 'SYSTEM'] &&
+        data.oddsFormat is string && data.oddsFormat in ['DECIMAL', 'FRACTIONAL', 'AMERICAN'] &&
+        data.fontScale is number && data.fontScale >= 0.8 && data.fontScale <= 1.5 &&
+        data.useEnglishDigits is bool &&
+        data.timezoneId is string && data.timezoneId.size() >= 1 && data.timezoneId.size() <= 80 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Per-user immutable pre-match predictions log
+    match /users/{userId}/predictions/{predId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(predId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(predId) &&
+        incoming().keys().hasAll([
+          'userId', 'fixtureId', 'homeTeam', 'awayTeam', 'leagueName',
+          'marketKey', 'marketName', 'selectionKey', 'selectionLabel',
+          'originalProbability', 'fairOdds', 'predictionConfidence', 'dataConfidence',
+          'dataSources', 'modelVersion', 'settlement', 'kickoffUtc', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'fixtureId', 'homeTeam', 'awayTeam', 'leagueName',
+          'marketKey', 'marketName', 'selectionKey', 'selectionLabel',
+          'originalProbability', 'fairOdds', 'originalOdds', 'originalEv',
+          'predictionConfidence', 'dataConfidence', 'dataSources', 'modelVersion',
+          'settlement', 'kickoffUtc', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidPrediction(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(predId) &&
+        isValidPrediction(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        existing().settlement == 'PENDING' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['settlement', 'updatedAt']);
+
+      allow delete: if isOwner(userId) &&
+        isValidId(predId) &&
+        existing().settlement == 'PENDING';
+    }
+
+    // Per-user tracked betting slips
+    match /users/{userId}/slips/{slipId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(slipId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(slipId) &&
+        incoming().keys().hasAll([
+          'userId', 'dateKey', 'tier', 'version', 'simulation', 'noBet',
+          'tracked', 'simulatedStake', 'earliestKickoffUtc', 'selections', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'dateKey', 'tier', 'version', 'combinedOdds', 'combinedProbability',
+          'simulation', 'noBet', 'tracked', 'simulatedStake', 'simulatedProfitLoss',
+          'earliestKickoffUtc', 'selections', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSlip(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(slipId) &&
+        isValidSlip(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'tracked', 'simulatedProfitLoss', 'selections', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(slipId);
+    }
+
+    // Per-user display & timezone preferences
+    match /users/{userId}/preferences/{prefId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(prefId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(prefId) &&
+        incoming().keys().hasAll([
+          'userId', 'languageCode', 'themeMode', 'oddsFormat',
+          'fontScale', 'useEnglishDigits', 'timezoneId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'languageCode', 'themeMode', 'oddsFormat',
+          'fontScale', 'useEnglishDigits', 'timezoneId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidPreference(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(prefId) &&
+        isValidPreference(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'languageCode', 'themeMode', 'oddsFormat',
+          'fontScale', 'useEnglishDigits', 'timezoneId', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(prefId);
+    }
+  }
+}

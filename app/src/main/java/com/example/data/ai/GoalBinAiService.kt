@@ -2,6 +2,8 @@ package com.example.data.ai
 
 import android.util.Log
 import com.example.core.i18n.AppLanguage
+import com.example.domain.model.AiFifteenMarketOutput
+import com.example.domain.model.AiMarketPrediction
 import com.example.domain.model.AiReportOutput
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
@@ -134,6 +136,51 @@ class GoalBinAiService {
         )
     }
 
+    private val fifteenMarketSchema = Schema.obj(
+        properties = mapOf(
+            "overview" to Schema.string(description = "Brief tactical overview of the match grounded in provided data"),
+            "markets" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "marketName" to Schema.string(description = "Market category e.g. 1X2 Result, Double Chance, Draw No Bet, BTTS, Over/Under 1.5, Over/Under 2.5, Over/Under 3.5, Home Team Goals, Away Team Goals, First Half Result, First Half Goals, Correct Score, Total Corners, Total Cards, Asian Handicap"),
+                        "selection" to Schema.string(description = "Recommended analytical selection"),
+                        "modelProbPercent" to Schema.double(description = "Model probability from 0 to 100 based strictly on stats"),
+                        "fairOdds" to Schema.double(description = "Fair decimal odds = 100 / modelProbPercent"),
+                        "confidence" to Schema.integer(description = "Confidence score 1 to 100"),
+                        "riskLevel" to Schema.string(description = "LOW, MEDIUM, or HIGH"),
+                        "reasoning" to Schema.string(description = "Concise stat-grounded rationale in target language")
+                    )
+                ),
+                description = "Exactly 15 distinct football betting markets"
+            )
+        )
+    )
+
+    private fun fifteenMarketConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = fifteenMarketSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primary15MarketModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = fifteenMarketConfig(ThinkingLevel.LOW),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val fallback15MarketModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = fifteenMarketConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = systemPrompt
+        )
+    }
+
     private fun isTransientFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
@@ -245,6 +292,102 @@ Do NOT invent any missing facts or odds. Write every JSON field strictly in $lan
             riskClassification = json.optString("riskClassification"),
             marketsToAvoid = arrList("marketsToAvoid"),
             conclusion = json.optString("conclusion"),
+            languageCode = language.code,
+            generatedAtUtc = System.currentTimeMillis(),
+            modelUsed = modelUsed
+        )
+    }
+
+    suspend fun generate15MarketAnalysis(
+        analysis: MatchAnalysis,
+        language: AppLanguage
+    ): AiFifteenMarketOutput {
+        val langName = when (language) {
+            AppLanguage.ENGLISH -> "English"
+            AppLanguage.PERSIAN -> "Persian (Farsi)"
+            AppLanguage.SORANI -> "Kurdish Sorani (using standard Sorani Arabic script)"
+        }
+        val f = analysis.fixture
+        val evaluatedSummary = analysis.markets.take(15).joinToString("\n") { m ->
+            "- ${m.marketName}: ${m.selectionLabel} | ModelProb=${pct(m.estimatedProbability)} | FairOdds=${d2(m.fairOdds)} | BookOdds=${m.bookmakerOdds?.let(::d2) ?: "N/A"} | Conf=${m.predictionConfidence}/100"
+        }
+
+        val prompt = """
+Generate a structured 15-market football prediction breakdown strictly in $langName.
+Return EXACTLY 15 distinct markets covering:
+1. 1X2 Result
+2. Double Chance
+3. Draw No Bet
+4. Both Teams To Score (BTTS)
+5. Over/Under 1.5 Goals
+6. Over/Under 2.5 Goals
+7. Over/Under 3.5 Goals
+8. Home Team Total Goals
+9. Away Team Total Goals
+10. First Half Result
+11. First Half Goals Over/Under 0.5 or 1.5
+12. Top Correct Score
+13. Total Corners
+14. Total Cards
+15. Asian Handicap
+
+MATCH DATA (strictly use these stats, do not invent missing facts):
+Fixture: ${f.homeTeam.name} vs ${f.awayTeam.name} (${f.leagueName}, ${f.country})
+Home Form: ${f.homeTeam.form ?: "N/A"} | Elo: ${analysis.homeElo.toInt()} | xG: ${d2(analysis.expectedHomeGoals)}
+Away Form: ${f.awayTeam.form ?: "N/A"} | Elo: ${analysis.awayElo.toInt()} | xG: ${d2(analysis.expectedAwayGoals)}
+1X2 Model Probs: Home ${pct(analysis.homeWinProb)} | Draw ${pct(analysis.drawProb)} | Away ${pct(analysis.awayWinProb)}
+BTTS Yes: ${pct(analysis.bttsYesProb)} | Over 2.5: ${pct(analysis.over25Prob)}
+Expected Corners: ${analysis.expectedTotalCorners?.let(::d2) ?: "N/A"} | Expected Cards: ${analysis.expectedTotalCards?.let(::d2) ?: "N/A"}
+Prediction Conf: ${analysis.predictionConfidence}/100 | Data Conf: ${analysis.dataConfidence}/100
+H2H: ${analysis.h2hSummary ?: "Not available"}
+Bookmaker 1X2 Odds: H=${f.homeBookOdds?.let(::d2) ?: "N/A"} D=${f.drawBookOdds?.let(::d2) ?: "N/A"} A=${f.awayBookOdds?.let(::d2) ?: "N/A"}
+Top Scorelines: ${analysis.likelyScorelines.take(4).joinToString { "${it.homeGoals}-${it.awayGoals} (${pct(it.probability)})" }}
+
+QUANT MODEL MARKETS:
+$evaluatedSummary
+
+Write overview, marketName, selection, and reasoning strictly in $langName. Keep riskLevel as LOW, MEDIUM, or HIGH.
+        """.trimIndent()
+
+        val (rawJson, modelUsed) = runWithFallback(primary15MarketModel, fallback15MarketModel) { model, modelName ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString() to modelName
+        }
+
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("Gemini returned an empty 15-market analysis.")
+        }
+
+        val root = JSONObject(rawJson)
+        val arr = root.optJSONArray("markets")
+        val parsedMarkets = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val prob = obj.optDouble("modelProbPercent", 50.0).coerceIn(1.0, 99.0)
+                    val fair = obj.optDouble("fairOdds", 100.0 / prob).let { if (it.isNaN() || it <= 1.0) 100.0 / prob else it }
+                    add(
+                        AiMarketPrediction(
+                            marketName = obj.optString("marketName").ifBlank { "Market ${i + 1}" },
+                            selection = obj.optString("selection").ifBlank { "—" },
+                            modelProbPercent = prob,
+                            fairOdds = fair,
+                            confidence = obj.optInt("confidence", analysis.predictionConfidence).coerceIn(1, 100),
+                            riskLevel = obj.optString("riskLevel", "MEDIUM").uppercase(),
+                            reasoning = obj.optString("reasoning")
+                        )
+                    )
+                }
+            }
+        }
+
+        return AiFifteenMarketOutput(
+            fixtureId = f.id,
+            overview = root.optString("overview"),
+            markets = parsedMarkets,
             languageCode = language.code,
             generatedAtUtc = System.currentTimeMillis(),
             modelUsed = modelUsed
