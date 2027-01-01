@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="firestore_database_id" translatable="false">ai-studio-android-goalbina-0a34fd73-d56e-44b5-91ec-527531b97d5a</string>
-    <string name="recaptcha_site_key" translatable="false">6Le-01UuAAAAAPwnxCt0i_19x1Z_wAaoqnantrf1</string>
+    <string name="recaptcha_site_key" translatable="false">6Lf3S1YuAAAAAFSw_5BANqJ7MYUaUmaxmAcijci9</string>
 </resources>
