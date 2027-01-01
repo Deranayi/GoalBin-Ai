@@ -269,9 +269,9 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     }.combine(filterState) { base, (q, f, l) ->
         val upcomingAnalyses = base.fixtures
             .filter { it.status == MatchStatus.SCHEDULED }
-            .take(24)
+            .take(40)
             .map { MarketScanner.analyzeFixture(it) }
-        val opps = MarketScanner.scanTopOpportunities(upcomingAnalyses, limit = 10)
+        val opps = MarketScanner.scanTopOpportunities(upcomingAnalyses, limit = 30)
         base.copy(
             searchQuery = q,
             activeFilter = f,

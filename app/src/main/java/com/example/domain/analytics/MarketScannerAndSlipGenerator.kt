@@ -348,22 +348,71 @@ object MarketScanner {
     }
 
     /**
-     * Scans all eligible upcoming fixtures and ranks top 10 daily opportunities.
-     * Does NOT rank on probability alone — weights EV, Data Confidence, Uncertainty & Risk.
+     * Scans all eligible upcoming fixtures and returns up to [limit] daily opportunities
+     * split evenly across 3 risk tiers: Low Risk (LOW), Balanced (MEDIUM), and Slightly Risky (HIGH).
+     * Maximizes fixture diversity first, then non-overlapping correlation tags within each tier.
      */
-    fun scanTopOpportunities(analyses: List<MatchAnalysis>, limit: Int = 10): List<EvaluatedMarket> {
-        val candidates = analyses
-            .filter { it.fixture.status == MatchStatus.SCHEDULED }
-            .flatMap { analysis ->
-                // Take top 2 non-overlapping market picks per match to ensure fixture diversity
-                analysis.markets
-                    .filter { it.isRecommended && it.estimatedProbability in 0.36..0.90 }
-                    .distinctBy { it.correlationTag }
-                    .take(2)
+    fun scanTopOpportunities(analyses: List<MatchAnalysis>, limit: Int = 30): List<EvaluatedMarket> {
+        val perTier = (limit / 3).coerceAtLeast(1)
+        val scheduled = analyses.filter { it.fixture.status == MatchStatus.SCHEDULED }
+
+        fun score(m: EvaluatedMarket): Double {
+            val evBonus = if (m.expectedValue != null && m.expectedValue > 0.0) {
+                (m.expectedValue * 100.0).coerceAtMost(20.0)
+            } else 0.0
+            return m.valueScore * 0.60 + m.dataConfidence * 0.25 + m.predictionConfidence * 0.15 + evBonus
+        }
+
+        fun pickTier(riskLevel: RiskLevel, probRange: ClosedFloatingPointRange<Double>): List<EvaluatedMarket> {
+            val pool = scheduled
+                .flatMap { analysis ->
+                    analysis.markets
+                        .filter { m ->
+                            m.riskLevel == riskLevel &&
+                                m.dataConfidence >= 40 &&
+                                m.estimatedProbability in probRange
+                        }
+                        .distinctBy { it.correlationTag }
+                }
+                .sortedByDescending(::score)
+
+            val selected = mutableListOf<EvaluatedMarket>()
+            val usedKeys = mutableSetOf<String>()
+            val usedFixtures = mutableSetOf<String>()
+
+            // Pass 1: maximum fixture diversity (1 top pick per match)
+            for (m in pool) {
+                if (selected.size >= perTier) break
+                val key = "${m.fixtureId}_${m.marketKey}_${m.selectionKey}"
+                if (m.fixtureId !in usedFixtures && usedKeys.add(key)) {
+                    usedFixtures.add(m.fixtureId)
+                    selected.add(m)
+                }
             }
-        return candidates
-            .sortedByDescending { it.valueScore * 0.65 + it.dataConfidence * 0.25 + (it.predictionConfidence * 0.10) }
-            .take(limit)
+
+            // Pass 2: fill remaining slots with non-overlapping correlation tags from distinct markets
+            if (selected.size < perTier) {
+                val usedFixtureTag = selected.map { "${it.fixtureId}_${it.correlationTag}" }.toMutableSet()
+                for (m in pool) {
+                    if (selected.size >= perTier) break
+                    val key = "${m.fixtureId}_${m.marketKey}_${m.selectionKey}"
+                    val ftKey = "${m.fixtureId}_${m.correlationTag}"
+                    if (key !in usedKeys && ftKey !in usedFixtureTag) {
+                        usedKeys.add(key)
+                        usedFixtureTag.add(ftKey)
+                        selected.add(m)
+                    }
+                }
+            }
+
+            return selected
+        }
+
+        val lowRisk = pickTier(RiskLevel.LOW, 0.72..0.92)
+        val balanced = pickTier(RiskLevel.MEDIUM, 0.52..0.7199)
+        val slightlyRisky = pickTier(RiskLevel.HIGH, 0.34..0.5199)
+
+        return (lowRisk + balanced + slightlyRisky).take(limit)
     }
 
     /**

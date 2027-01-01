@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -41,8 +42,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.Image
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,12 +75,15 @@ import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchStatus
 import com.example.domain.model.NewsArticle
+import com.example.domain.model.RiskLevel
 import com.example.domain.model.SlipTier
 import com.example.ui.MainUiState
 import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.IsometricPitchEmptyState
 import com.example.ui.components.KickoffCountdownBadge
+import com.example.ui.components.MatchPredictionCard
+import com.example.ui.components.MatchPredictionCardData
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StadiumRadarOverlay
@@ -111,6 +121,16 @@ fun HomeScreen(
 
     val latestSlipsByTier = SlipTier.entries.mapNotNull { tier ->
         state.slips.firstOrNull { it.tier == tier }
+    }
+    var selectedOppTier by remember { mutableStateOf<RiskLevel?>(null) }
+    val lowRiskOpps = state.topOpportunities.filter { it.riskLevel == RiskLevel.LOW }
+    val balancedOpps = state.topOpportunities.filter { it.riskLevel == RiskLevel.MEDIUM }
+    val slightlyRiskyOpps = state.topOpportunities.filter { it.riskLevel == RiskLevel.HIGH }
+    val displayedOpportunities = when (selectedOppTier) {
+        RiskLevel.LOW -> lowRiskOpps
+        RiskLevel.MEDIUM -> balancedOpps
+        RiskLevel.HIGH -> slightlyRiskyOpps
+        else -> state.topOpportunities
     }
 
     LazyColumn(
@@ -449,11 +469,59 @@ fun HomeScreen(
             }
         }
 
-        // Top Opportunities Scanner (with glowing isometric pitch empty state!)
+        // Top 30 Opportunities Scanner (10 Low Risk, 10 Balanced, 10 Slightly Risky)
         item {
             SectionHeader(title = s.topOpportunities, actionLabel = s.viewAll, onAction = onNavigateToMatches)
         }
-        if (state.topOpportunities.isEmpty()) {
+        if (state.topOpportunities.isNotEmpty()) {
+            item {
+                val allLabel = when (lang) {
+                    AppLanguage.PERSIAN -> "همه"
+                    AppLanguage.SORANI -> "هەموو"
+                    AppLanguage.ENGLISH -> "All"
+                }
+                val slightlyRiskyLabel = slightlyRiskyText(lang)
+                val chips = listOf(
+                    Triple(null, "$allLabel (${LocalizedFormatter.formatInt(state.topOpportunities.size, lang)})", ext.positive),
+                    Triple(RiskLevel.LOW, "${s.riskLow} (${LocalizedFormatter.formatInt(lowRiskOpps.size, lang)})", ext.positive),
+                    Triple(RiskLevel.MEDIUM, "${s.riskMedium} (${LocalizedFormatter.formatInt(balancedOpps.size, lang)})", ext.info),
+                    Triple(RiskLevel.HIGH, "$slightlyRiskyLabel (${LocalizedFormatter.formatInt(slightlyRiskyOpps.size, lang)})", ext.warning)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(chips, key = { it.first?.name ?: "ALL" }) { (tier, label, accent) ->
+                        val selected = selectedOppTier == tier
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedOppTier = tier },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.20f),
+                                selectedLabelColor = accent
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = ext.border,
+                                selectedBorderColor = accent.copy(alpha = 0.72f)
+                            ),
+                            modifier = Modifier.testTag("opp_tier_chip_${tier?.name ?: "ALL"}")
+                        )
+                    }
+                }
+            }
+        }
+        if (displayedOpportunities.isEmpty()) {
             item {
                 if (!state.isSyncing) {
                     IsometricPitchEmptyState(
@@ -466,8 +534,10 @@ fun HomeScreen(
                 }
             }
         } else {
-            items(state.topOpportunities.take(5), key = { "${it.fixtureId}_${it.marketKey}_${it.selectionKey}" }) { opp ->
-                val oppIdx = state.topOpportunities.indexOf(opp).coerceAtLeast(0)
+            itemsIndexed(
+                items = displayedOpportunities,
+                key = { _, it -> "${it.fixtureId}_${it.marketKey}_${it.selectionKey}" }
+            ) { oppIdx, opp ->
                 val matchedFixture = state.fixtures.firstOrNull { it.id == opp.fixtureId }
                 val (homeLogo, awayLogo) = findTeamLogos(state.fixtures, opp.fixtureId, opp.homeTeam, opp.awayTeam)
                 OpportunityCard(
@@ -483,7 +553,10 @@ fun HomeScreen(
                     },
                     modifier = Modifier
                         .animateItem()
-                        .goalBinAnimatedEntry(index = oppIdx, triggerKey = "home_opp_${opp.fixtureId}_${opp.selectionKey}")
+                        .goalBinAnimatedEntry(
+                            index = oppIdx.coerceAtMost(8),
+                            triggerKey = "home_opp_${selectedOppTier?.name ?: "ALL"}_${opp.fixtureId}_${opp.selectionKey}"
+                        )
                 )
             }
         }
@@ -895,105 +968,58 @@ private fun OpportunityCard(
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
-    val ext = GoalBinThemeDefaults.colors
-    val accent = when {
-        market.valueScore >= 75 -> ext.positive
-        market.valueScore >= 60 -> ext.info
-        else -> ext.warning
+    val riskText = when (market.riskLevel) {
+        RiskLevel.LOW -> s.riskLow
+        RiskLevel.MEDIUM -> s.riskMedium
+        RiskLevel.HIGH -> slightlyRiskyText(language)
+        RiskLevel.VERY_HIGH -> s.riskVeryHigh
     }
     val displayOdds = market.bookmakerOdds ?: market.fairOdds
     val oddsLabel = if (market.bookmakerOdds != null) s.bookmakerOdds else s.fairShort
 
-    GoalBinCard(
-        modifier = modifier.padding(horizontal = 16.dp),
-        accentBorderColor = accent.copy(alpha = 0.32f),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TeamLogoPair(market.homeTeam, homeLogoUrl, market.awayTeam, awayLogoUrl, 26)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "${market.homeTeam} ${s.vsLabel} ${market.awayTeam}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "${market.leagueName} · ${DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(Modifier.width(6.dp))
-            RiskBadge(market.riskLevel)
-        }
-        if (kickoffUtc > 0L) {
-            Spacer(Modifier.height(6.dp))
-            KickoffCountdownBadge(
-                kickoffUtc = kickoffUtc,
-                status = status,
-                language = language,
-                compact = false
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = ext.borderSubtle)
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StatusPill(
-                text = DynamicTextLocalizer.selectionLabel(market.marketKey, market.selectionKey, market.selectionLabel, s),
-                containerColor = accent.copy(alpha = 0.16f),
-                contentColor = accent
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(s.estProb, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                    Text(
-                        LocalizedFormatter.formatPercent(market.estimatedProbability * 100, language),
-                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(oddsLabel, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                    Text(
-                        LocalizedFormatter.formatOdds(displayOdds, oddsFormat, language),
-                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                        color = ext.info
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(s.valueScore, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                    Text(
-                        LocalizedFormatter.formatInt(market.valueScore, language),
-                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                        color = accent
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        DualConfidenceMeters(
-            predictionConfidence = market.predictionConfidence,
-            dataConfidence = market.dataConfidence,
-            language = language
-        )
-    }
+    val cardData = MatchPredictionCardData(
+        id = "${market.fixtureId}_${market.marketKey}_${market.selectionKey}",
+        homeTeamName = market.homeTeam,
+        awayTeamName = market.awayTeam,
+        homeLogoUrl = homeLogoUrl,
+        awayLogoUrl = awayLogoUrl,
+        leagueName = market.leagueName,
+        marketName = DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s),
+        selectionLabel = DynamicTextLocalizer.selectionLabel(
+            market.marketKey,
+            market.selectionKey,
+            market.selectionLabel,
+            s
+        ),
+        riskLevel = market.riskLevel,
+        riskBadgeText = riskText,
+        kickoffUtc = kickoffUtc,
+        status = status,
+        modelProbability = market.estimatedProbability,
+        displayOdds = displayOdds,
+        oddsLabel = oddsLabel,
+        valueScore = market.valueScore,
+        predictionConfidence = market.predictionConfidence,
+        dataConfidence = market.dataConfidence,
+        modelProbLabel = s.estProb,
+        valueScoreLabel = s.valueScore,
+        predictionConfidenceLabel = s.predictionConfidence,
+        dataConfidenceLabel = s.dataConfidence,
+        vsLabel = s.vsLabel
+    )
+
+    MatchPredictionCard(
+        data = cardData,
+        language = language,
+        oddsFormat = oddsFormat,
+        onClick = onClick,
+        onPredictionClick = onClick,
+        modifier = modifier.padding(horizontal = 16.dp)
+    )
+}
+
+private fun slightlyRiskyText(language: AppLanguage): String = when (language) {
+    AppLanguage.PERSIAN -> "کمی ریسکی"
+    AppLanguage.SORANI -> "کەمێک مەترسیدار"
+    AppLanguage.ENGLISH -> "Slightly Risky"
 }
