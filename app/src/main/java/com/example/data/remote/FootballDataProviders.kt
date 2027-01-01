@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.util.Log
 import com.example.BuildConfig
+import com.example.domain.model.CompetitionRecord
 import com.example.domain.model.FixtureSummary
 import com.example.domain.model.LeagueInfo
 import com.example.domain.model.LineupPlayer
@@ -143,7 +144,14 @@ class FootballApiManager(
         LeagueInfo("esp.copa_del_rey", "esp.copa_del_rey", "Copa del Rey", "Spain", provider = "ESPN"),
         LeagueInfo("ita.coppa_italia", "ita.coppa_italia", "Coppa Italia", "Italy", provider = "ESPN"),
         LeagueInfo("ger.dfb_pokal", "ger.dfb_pokal", "DFB-Pokal", "Germany", provider = "ESPN + OpenLigaDB"),
-        LeagueInfo("fra.coupe_de_france", "fra.coupe_de_france", "Coupe de France", "France", provider = "ESPN")
+        LeagueInfo("fra.coupe_de_france", "fra.coupe_de_france", "Coupe de France", "France", provider = "ESPN"),
+        // International, Friendlies & Women's Football
+        LeagueInfo("fifa.friendly", "fifa.friendly", "International Friendlies", "World", provider = "ESPN"),
+        LeagueInfo("fifa.world", "fifa.world", "FIFA World Cup", "World", provider = "ESPN"),
+        LeagueInfo("uefa.nations", "uefa.nations", "UEFA Nations League", "Europe", provider = "ESPN"),
+        LeagueInfo("eng.w.1", "eng.w.1", "Women's Super League", "England", provider = "ESPN"),
+        LeagueInfo("usa.nwsl", "usa.nwsl", "NWSL (Women)", "USA", provider = "ESPN"),
+        LeagueInfo("uefa.wchampions", "uefa.wchampions", "UEFA Women's Champions League", "Europe", provider = "ESPN")
     )
 
     // Verified TheSportsDB league IDs mapped to canonical GoalBin league slugs
@@ -1442,6 +1450,44 @@ class FootballApiManager(
         }
         return null
     }
+
+    private suspend fun executeGetWithHeaders(
+        url: String,
+        provider: String,
+        headers: Map<String, String>
+    ): String? {
+        if (headers.isEmpty()) return executeWithRetry(url, provider, maxAttempts = 1)
+        when (provider) {
+            "football_data" -> footballDataRequests.incrementAndGet()
+            "api_football" -> apiFootballRequests.incrementAndGet()
+            "thesportsdb" -> sportsDbRequests.incrementAndGet()
+            "openligadb" -> openLigaRequests.incrementAndGet()
+            else -> espnRequests.incrementAndGet()
+        }
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "GoalBinAI/1.0 (Android Analytics)")
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        return runCatching {
+            client.newCall(builder.build()).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+        }.getOrNull()
+    }
+
+    private val competitionDiscovery by lazy {
+        GlobalCompetitionDiscovery(
+            executeGet = ::executeGetWithHeaders,
+            supportedEspnLeagues = supportedLeagues,
+            apiFootballKeyProvider = { if (isApiFootballConfigured()) BuildConfig.API_FOOTBALL_KEY else null },
+            footballDataKeyProvider = { if (isFootballDataConfigured()) BuildConfig.FOOTBALL_DATA_API_KEY else null }
+        )
+    }
+
+    suspend fun discoverGlobalCompetitions(
+        existingCompetitions: List<CompetitionRecord>,
+        liveFixtures: List<FixtureSummary>
+    ): List<CompetitionRecord> = competitionDiscovery.discoverAll(existingCompetitions, liveFixtures)
 
     private fun parseEspnScoreboard(jsonStr: String, league: LeagueInfo): List<FixtureSummary> {
         val root = JSONObject(jsonStr)

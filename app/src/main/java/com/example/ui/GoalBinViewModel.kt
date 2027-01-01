@@ -20,6 +20,7 @@ import com.example.domain.model.AiFifteenMarketOutput
 import com.example.domain.model.AiReportOutput
 import com.example.domain.model.BettingSlip
 import com.example.domain.model.ChatMessage
+import com.example.domain.model.CompetitionRecord
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchAnalysis
@@ -128,7 +129,11 @@ data class MainUiState(
     val isLoadingStandings: Boolean = false,
     val standingsError: String? = null,
     val standingsHighlightTeams: Set<String> = emptySet(),
-    val showStandingsInMatches: Boolean = false
+    val showStandingsInMatches: Boolean = false,
+    val competitions: List<CompetitionRecord> = emptyList(),
+    val isDiscoveringCompetitions: Boolean = false,
+    val competitionsLastDiscoveryUtc: Long? = null,
+    val competitionsDiscoveryError: String? = null
 )
 
 class GoalBinViewModel(application: Application) : AndroidViewModel(application) {
@@ -215,6 +220,16 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     private val _standingsError = MutableStateFlow<String?>(null)
     private val _standingsHighlightTeams = MutableStateFlow<Set<String>>(emptySet())
     private val _showStandingsInMatches = MutableStateFlow(false)
+    private val _isDiscoveringCompetitions = MutableStateFlow(false)
+    private val _competitionsLastDiscoveryUtc = MutableStateFlow<Long?>(null)
+    private val _competitionsDiscoveryError = MutableStateFlow<String?>(null)
+
+    private val competitionMetaState = combine(
+        repository.competitionsFlow,
+        _isDiscoveringCompetitions,
+        _competitionsLastDiscoveryUtc,
+        _competitionsDiscoveryError
+    ) { comps, busy, ts, err -> listOf(comps, busy, ts, err) }
 
     private val standingsCoreState = combine(
         _standingsLeagueSlug,
@@ -308,6 +323,14 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         base.copy(
             standingsHighlightTeams = hl,
             showStandingsInMatches = show
+        )
+    }.combine(competitionMetaState) { base, compList ->
+        @Suppress("UNCHECKED_CAST")
+        base.copy(
+            competitions = compList[0] as List<CompetitionRecord>,
+            isDiscoveringCompetitions = compList[1] as Boolean,
+            competitionsLastDiscoveryUtc = compList[2] as Long?,
+            competitionsDiscoveryError = compList[3] as String?
         )
     }.stateIn(
         scope = viewModelScope,
@@ -419,6 +442,21 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         _showStandingsInMatches.value = showStandings
         if (showStandings && _standingsRows.value.isEmpty() && !_isLoadingStandings.value) {
             loadLeagueStandings(_standingsLeagueSlug.value, forceRefresh = false)
+        }
+    }
+
+    fun refreshGlobalCompetitions() {
+        if (_isDiscoveringCompetitions.value) return
+        viewModelScope.launch {
+            _isDiscoveringCompetitions.value = true
+            _competitionsDiscoveryError.value = null
+            val res = repository.syncGlobalCompetitions(uiState.value.fixtures)
+            res.onSuccess {
+                _competitionsLastDiscoveryUtc.value = System.currentTimeMillis()
+            }.onFailure { err ->
+                _competitionsDiscoveryError.value = err.localizedMessage ?: "Competition discovery failed"
+            }
+            _isDiscoveringCompetitions.value = false
         }
     }
 

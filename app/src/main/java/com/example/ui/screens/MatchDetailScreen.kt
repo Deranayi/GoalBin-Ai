@@ -76,6 +76,7 @@ import com.example.domain.model.MatchAnalysis
 import com.example.domain.model.MatchStatus
 import com.example.ui.AiReportUiState
 import com.example.ui.FifteenMarketUiState
+import com.example.ui.components.DataProvenanceChecklistCard
 import com.example.ui.components.FormPills
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.KickoffCountdownBadge
@@ -89,6 +90,7 @@ import com.example.ui.components.ScorelineGrid
 import com.example.ui.components.SmartEvCalculatorCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
+import com.example.ui.components.ThreeTierRecommendationsCard
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.goalBinAnimatedEntry
@@ -392,6 +394,17 @@ fun MatchDetailScreen(
                             ScorelineGrid(analysis.likelyScorelines, language)
                         }
                     }
+                    item {
+                        ThreeTierRecommendationsCard(
+                            analysis = analysis,
+                            language = language,
+                            oddsFormat = oddsFormat,
+                            trackedPredictionKeys = trackedPredictionKeys,
+                            canEdit = canEditBets,
+                            onTrackMarket = onTrackMarket,
+                            onRemoveTrackedMarket = onRemoveTrackedMarket
+                        )
+                    }
                     analysis.bestStatisticalPick?.let { pick ->
                         item {
                             val key = "${f.id}_${pick.marketKey}_${pick.selectionKey}"
@@ -443,6 +456,12 @@ fun MatchDetailScreen(
                                 }
                             }
                         }
+                    }
+                    item {
+                        DataProvenanceChecklistCard(
+                            analysis = analysis,
+                            language = language
+                        )
                     }
                 }
 
@@ -557,12 +576,24 @@ fun MatchDetailScreen(
                             item {
                                 FilterChip(selected = selectedCategory == null, onClick = { selectedCategory = null }, label = { Text(s.all) })
                             }
+                            val shotsLabel = when (language) {
+                                AppLanguage.PERSIAN -> "شوت‌ها"
+                                AppLanguage.SORANI -> "شوتەکان"
+                                AppLanguage.ENGLISH -> "Shots"
+                            }
+                            val specialsLabel = when (language) {
+                                AppLanguage.PERSIAN -> "ویژه"
+                                AppLanguage.SORANI -> "تایبەت"
+                                AppLanguage.ENGLISH -> "Specials"
+                            }
                             val cats = listOf(
                                 MarketCategory.RESULT to s.mktResult,
                                 MarketCategory.GOALS to s.mktGoals,
                                 MarketCategory.BTTS to s.mktBtts,
                                 MarketCategory.CORNERS to s.mktCorners,
                                 MarketCategory.CARDS to s.mktCards,
+                                MarketCategory.SHOTS to shotsLabel,
+                                MarketCategory.SPECIALS to specialsLabel,
                                 MarketCategory.OTHER to s.mktOther
                             )
                             items(cats) { (cat, label) ->

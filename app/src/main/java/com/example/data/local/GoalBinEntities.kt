@@ -251,3 +251,43 @@ data class TranslationEntity(
     val translatedText: String,
     val updatedAtUtc: Long
 )
+
+@Entity(
+    tableName = "competitions",
+    indices = [
+        Index("confederation"),
+        Index("country"),
+        Index("competitionType"),
+        Index("gender"),
+        Index("status")
+    ]
+)
+data class CompetitionEntity(
+    @PrimaryKey val id: String,
+    val slug: String,
+    val officialName: String,
+    val alternativeNamesJson: String,
+    val country: String,
+    val confederation: String,
+    val competitionType: String,
+    val gender: String,
+    val ageCategory: String,
+    val divisionLevel: Int?,
+    val season: String?,
+    val availableSeasonsJson: String,
+    val startDate: String?,
+    val endDate: String?,
+    val status: String,
+    val teamCount: Int?,
+    val availableFixturesCount: Int,
+    val availableStatisticsJson: String,
+    val availableBettingMarketsJson: String,
+    val dataProvider: String,
+    val lastUpdatedUtc: Long,
+    val hasMissingFixtures: Boolean,
+    val hasMissingStats: Boolean,
+    val missingDataReason: String?,
+    val logoUrl: String?,
+    val discoveryChange: String
+)
+

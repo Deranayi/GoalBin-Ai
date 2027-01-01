@@ -119,11 +119,12 @@ class GoalBinAiService {
             "You are GoalBin AI, an institutional football analytics and quantitative sports intelligence assistant. " +
                 languageInstruction(language) + " " +
                 "STRICT RULES: " +
-                "1. NEVER invent numerical probabilities, bookmaker odds, injuries, lineups, or match events. " +
-                "2. ONLY interpret and explain the exact verified match data and statistical model outputs provided to you. " +
-                "3. Always distinguish Prediction Confidence from Data Confidence. " +
-                "4. Never promise guaranteed wins or risk-free returns. Recommend NO BET when evidence is weak. " +
-                "5. NEVER mix languages in your response."
+                "1. NEVER fabricate odds, statistics, injuries, starting lineups, weather, referee data, xGOT, player props, or match events. " +
+                "2. ONLY interpret and explain the exact verified match data and statistical model outputs provided to you. Distinguish VERIFIED data, STATISTICAL ESTIMATE, and UNAVAILABLE information. " +
+                "3. Organize recommendations into three independent risk tiers: LOWEST RISK, BALANCED RISK, and SLIGHTLY RISKY. Never force a pick — explicitly state NO BET when evidence or data confidence is weak. " +
+                "4. Always distinguish confidence scores (1-10) from estimated probabilities (%), and Prediction Confidence from Data Confidence. " +
+                "5. Never promise guaranteed wins or risk-free selections. Account for correlated markets. " +
+                "6. NEVER mix languages in your response."
         )
     }
 
@@ -280,6 +281,19 @@ class GoalBinAiService {
             "- ${m.marketName} (${m.selectionLabel}): Rejected — $reason"
         }
         val coverageStr = if (analysis.dataCoverageNotes.isEmpty()) "All core inputs present." else analysis.dataCoverageNotes.joinToString("; ")
+        val tierSummary = listOfNotNull(
+            analysis.lowestRiskRec?.let { "LOWEST RISK" to it },
+            analysis.balancedRiskRec?.let { "BALANCED RISK" to it },
+            analysis.slightlyRiskyRec?.let { "SLIGHTLY RISKY" to it }
+        ).joinToString("\n") { (label, rec) ->
+            if (rec.isNoBet || rec.market == null) {
+                "- $label: NO BET (${rec.noBetReason ?: "Insufficient evidence"})"
+            } else {
+                val m = rec.market
+                "- $label: ${m.marketName} -> ${m.selectionLabel} | Prob=${pct(m.estimatedProbability)} | Odds=${m.bookmakerOdds?.let(::d2) ?: "Unavailable (Fair ${d2(m.fairOdds)})"} | Conf=${rec.confidenceScore1to10}/10 | Source=${rec.provenance.name}"
+            }
+        }
+        val unavailStr = analysis.unavailableMarkets.joinToString("; ") { "${it.first} (${it.second})" }.ifBlank { "None" }
 
         val prompt = """
 OUTPUT LANGUAGE: $langName
@@ -304,16 +318,22 @@ STATISTICAL MODEL OUTPUTS (Dixon-Coles Poisson + Monte Carlo):
 - Sample Size: ${analysis.sampleSizeMatches} matches
 - Top Likely Scorelines: ${analysis.likelyScorelines.take(4).joinToString { "${it.homeGoals}-${it.awayGoals} (${pct(it.probability)})" }}
 
+THREE-TIER MODEL RECOMMENDATIONS (mention all three tiers or NO BET in recommendation/summary):
+${tierSummary.ifBlank { "No qualifying tier picks." }}
+
 TOP EVALUATED MARKETS:
 $topMarkets
 
 REJECTED / LOW-QUALITY MARKETS:
 $rejectedStr
 
+UNAVAILABLE / NOT FABRICATED MARKETS & DATA:
+$unavailStr
+
 MISSING DATA / COVERAGE NOTES:
 $coverageStr
 
-Do NOT invent any missing facts or odds. Write every JSON field strictly in $langName.
+Do NOT invent any missing facts, odds, injuries, lineups, weather, referee stats, or player props. Write every JSON field strictly in $langName.
 OUTPUT LANGUAGE: $langName
         """.trimIndent()
 

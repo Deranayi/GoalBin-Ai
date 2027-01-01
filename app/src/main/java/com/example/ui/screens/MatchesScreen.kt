@@ -33,6 +33,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,12 +44,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.domain.model.FixtureSummary
 import com.example.ui.FixtureFilter
 import com.example.ui.MainUiState
 import com.example.ui.components.BroadcastSegmentedToggle
+import com.example.ui.components.CompetitionsSection
 import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.FixtureRowCard
 import com.example.ui.components.IsometricPitchEmptyState
@@ -67,13 +73,24 @@ fun MatchesScreen(
     onToggleFavorite: (FixtureSummary) -> Unit,
     onSetShowStandings: (Boolean) -> Unit = {},
     onSelectStandingsLeague: (String, Boolean) -> Unit = { _, _ -> },
-    onOpenCompareTeams: () -> Unit = {}
+    onOpenCompareTeams: () -> Unit = {},
+    onRefreshCompetitions: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
     val lang = state.settings.language
     val availableLeagues = state.fixtures.map { it.leagueSlug to it.leagueName }.distinctBy { it.first }
-    val showingStandings = state.showStandingsInMatches
+    var showCompetitions by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(state.showStandingsInMatches) {
+        if (state.showStandingsInMatches) showCompetitions = false
+    }
+    val showingStandings = state.showStandingsInMatches && !showCompetitions
+    val showingCompetitions = showCompetitions && !state.showStandingsInMatches
+    val leaguesTabLabel = when (lang) {
+        AppLanguage.PERSIAN -> "رقابت‌ها"
+        AppLanguage.SORANI -> "خولەکان"
+        AppLanguage.ENGLISH -> "Leagues"
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -88,11 +105,19 @@ fun MatchesScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (showingStandings) s.standings.title else s.navMatches,
+                    text = when {
+                        showingCompetitions -> leaguesTabLabel
+                        showingStandings -> s.standings.title
+                        else -> s.navMatches
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                val badgeCount = if (showingStandings) state.standingsRows.size else fixtures.size
+                val badgeCount = when {
+                    showingCompetitions -> state.competitions.size
+                    showingStandings -> state.standingsRows.size
+                    else -> fixtures.size
+                }
                 if (badgeCount > 0) {
                     StatusPill(
                         text = LocalizedFormatter.formatInt(badgeCount, lang),
@@ -109,7 +134,7 @@ fun MatchesScreen(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                if (!showingStandings) {
+                if (!showingStandings && !showingCompetitions) {
                     IconButton(onClick = onRefresh, modifier = Modifier.testTag("matches_refresh_btn")) {
                         if (state.isSyncing) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.positive)
@@ -121,20 +146,45 @@ fun MatchesScreen(
             }
         }
 
-        // Broadcast sliding pill toggle: Matches | Standings
+        // Broadcast sliding pill toggle: Matches | Standings | Leagues
         BroadcastSegmentedToggle(
             items = listOf(
                 s.standings.tabFixtures to "matches_tab_fixtures",
-                s.standings.tabStandings to "matches_tab_standings"
+                s.standings.tabStandings to "matches_tab_standings",
+                leaguesTabLabel to "matches_tab_leagues"
             ),
-            selectedIndex = if (showingStandings) 1 else 0,
-            onSelect = { idx -> onSetShowStandings(idx == 1) },
+            selectedIndex = when {
+                showingCompetitions -> 2
+                showingStandings -> 1
+                else -> 0
+            },
+            onSelect = { idx ->
+                when (idx) {
+                    0 -> { showCompetitions = false; onSetShowStandings(false) }
+                    1 -> { showCompetitions = false; onSetShowStandings(true) }
+                    2 -> { onSetShowStandings(false); showCompetitions = true }
+                }
+            },
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
         Spacer(Modifier.height(10.dp))
 
-        if (showingStandings) {
+        if (showingCompetitions) {
+            CompetitionsSection(
+                competitions = state.competitions,
+                isDiscovering = state.isDiscoveringCompetitions,
+                lastDiscoveryUtc = state.competitionsLastDiscoveryUtc,
+                discoveryError = state.competitionsDiscoveryError,
+                language = lang,
+                onRefresh = onRefreshCompetitions,
+                onViewMatchesForSlug = { slug ->
+                    showCompetitions = false
+                    onSetShowStandings(false)
+                    onLeagueChange(slug)
+                }
+            )
+        } else if (showingStandings) {
             StandingsSection(
                 leagues = state.standingsLeagues,
                 selectedLeagueSlug = state.standingsLeagueSlug,

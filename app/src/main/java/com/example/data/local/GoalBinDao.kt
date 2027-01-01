@@ -142,4 +142,14 @@ interface GoalBinDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTranslations(items: List<TranslationEntity>)
+
+    // Global Competition Database
+    @Query("SELECT * FROM competitions ORDER BY confederation ASC, country ASC, officialName ASC")
+    fun observeCompetitions(): Flow<List<CompetitionEntity>>
+
+    @Query("SELECT * FROM competitions")
+    suspend fun getAllCompetitionsOnce(): List<CompetitionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCompetitions(items: List<CompetitionEntity>)
 }

@@ -20,9 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ApiCacheEntity::class,
         FavoriteEntity::class,
         NewsEntity::class,
-        TranslationEntity::class
+        TranslationEntity::class,
+        CompetitionEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class GoalBinDatabase : RoomDatabase() {
@@ -46,6 +47,48 @@ abstract class GoalBinDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS competitions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        slug TEXT NOT NULL,
+                        officialName TEXT NOT NULL,
+                        alternativeNamesJson TEXT NOT NULL,
+                        country TEXT NOT NULL,
+                        confederation TEXT NOT NULL,
+                        competitionType TEXT NOT NULL,
+                        gender TEXT NOT NULL,
+                        ageCategory TEXT NOT NULL,
+                        divisionLevel INTEGER,
+                        season TEXT,
+                        availableSeasonsJson TEXT NOT NULL,
+                        startDate TEXT,
+                        endDate TEXT,
+                        status TEXT NOT NULL,
+                        teamCount INTEGER,
+                        availableFixturesCount INTEGER NOT NULL,
+                        availableStatisticsJson TEXT NOT NULL,
+                        availableBettingMarketsJson TEXT NOT NULL,
+                        dataProvider TEXT NOT NULL,
+                        lastUpdatedUtc INTEGER NOT NULL,
+                        hasMissingFixtures INTEGER NOT NULL,
+                        hasMissingStats INTEGER NOT NULL,
+                        missingDataReason TEXT,
+                        logoUrl TEXT,
+                        discoveryChange TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_competitions_confederation ON competitions (confederation)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_competitions_country ON competitions (country)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_competitions_competitionType ON competitions (competitionType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_competitions_gender ON competitions (gender)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_competitions_status ON competitions (status)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: GoalBinDatabase? = null
 
@@ -56,7 +99,7 @@ abstract class GoalBinDatabase : RoomDatabase() {
                     GoalBinDatabase::class.java,
                     "goalbin_ai.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

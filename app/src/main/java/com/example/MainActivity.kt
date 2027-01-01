@@ -462,7 +462,8 @@ fun GoalBinRoot(vm: GoalBinViewModel = viewModel()) {
                                         onToggleFavorite = { vm.toggleFavorite(it) },
                                         onSetShowStandings = { vm.setMatchesShowStandings(it) },
                                         onSelectStandingsLeague = { slug, force -> vm.selectStandingsLeague(slug, force) },
-                                        onOpenCompareTeams = { showCompareTeams = true }
+                                        onOpenCompareTeams = { showCompareTeams = true },
+                                        onRefreshCompetitions = { vm.refreshGlobalCompetitions() }
                                     )
                                     AppDestination.SLIPS -> SlipsScreen(
                                         state = state,

@@ -6,8 +6,15 @@ enum class MatchStatus {
 
 enum class RiskLevel { LOW, MEDIUM, HIGH, VERY_HIGH }
 
+enum class DataProvenance {
+    VERIFIED,
+    STATISTICAL_ESTIMATE,
+    AI_PREDICTION,
+    UNAVAILABLE
+}
+
 enum class MarketCategory {
-    RESULT, GOALS, BTTS, CORNERS, CARDS, OTHER
+    RESULT, GOALS, BTTS, CORNERS, CARDS, SHOTS, SPECIALS, OTHER
 }
 
 enum class SlipTier { SAFE, NORMAL, RISKY }
@@ -164,7 +171,19 @@ data class EvaluatedMarket(
     val isModeledOnly: Boolean,
     val supportingReasons: List<String>,
     val againstReasons: List<String>,
-    val correlationTag: String
+    val correlationTag: String,
+    val provenance: DataProvenance = DataProvenance.STATISTICAL_ESTIMATE,
+    val confidenceOutOf10: Int = (predictionConfidence / 10).coerceIn(1, 10)
+)
+
+data class TierRecommendation(
+    val tier: SlipTier,
+    val isNoBet: Boolean,
+    val noBetReason: String? = null,
+    val market: EvaluatedMarket? = null,
+    val confidenceScore1to10: Int = 0,
+    val explanation: String = "",
+    val provenance: DataProvenance = DataProvenance.STATISTICAL_ESTIMATE
 )
 
 data class ScorelineProbability(
@@ -204,7 +223,12 @@ data class MatchAnalysis(
     val h2hSummary: String?,
     val dataCoverageNotes: List<String>,
     val sourceProvider: String,
-    val generatedAtUtc: Long
+    val generatedAtUtc: Long,
+    val lowestRiskRec: TierRecommendation? = null,
+    val balancedRiskRec: TierRecommendation? = null,
+    val slightlyRiskyRec: TierRecommendation? = null,
+    val unavailableMarkets: List<Pair<String, String>> = emptyList(),
+    val analysisChecklist: List<Pair<String, DataProvenance>> = emptyList()
 )
 
 data class SlipSelection(
@@ -247,7 +271,8 @@ data class BettingSlip(
     val simulatedStake: Double = 10.0,
     val simulatedProfitLoss: Double? = null,
     val isTracked: Boolean = false,
-    val trackedAtUtc: Long? = null
+    val trackedAtUtc: Long? = null,
+    val adjustedCombinedProbability: Double? = null
 )
 
 data class NewsArticle(

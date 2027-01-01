@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import com.example.data.local.ApiCacheEntity
+import com.example.data.local.CompetitionEntity
 import com.example.data.local.FavoriteEntity
 import com.example.data.local.FixtureEntity
 import com.example.data.local.GoalBinDao
@@ -14,8 +16,15 @@ import com.example.data.local.TranslationEntity
 import com.example.data.remote.FootballApiManager
 import com.example.domain.analytics.MarketScanner
 import com.example.domain.analytics.StatisticalEngine
+import com.example.domain.model.AgeCategory
 import com.example.domain.model.AiReportOutput
 import com.example.domain.model.BettingSlip
+import com.example.domain.model.CompetitionGender
+import com.example.domain.model.CompetitionRecord
+import com.example.domain.model.CompetitionStatus
+import com.example.domain.model.CompetitionType
+import com.example.domain.model.Confederation
+import com.example.domain.model.DiscoveryChangeType
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchAnalysis
@@ -147,6 +156,10 @@ class GoalBinRepository(
         list.map { it to it.toAiReportOutput() }
     }
 
+    val competitionsFlow: Flow<List<CompetitionRecord>> = dao.observeCompetitions().map { list ->
+        list.map { it.toDomain() }
+    }
+
     fun getProviderHealth(): List<ProviderHealth> = apiManager.getProviderHealthList()
 
     val supportedStandingsLeagues get() = apiManager.supportedLeagues.filter {
@@ -235,7 +248,20 @@ class GoalBinRepository(
                 }
             )
         }
+        // Best-effort dynamic worldwide competition discovery refresh alongside fixtures
+        runCatching { syncGlobalCompetitions(fixtures) }
         fixtures.size
+    }
+
+    suspend fun syncGlobalCompetitions(
+        liveFixtures: List<FixtureSummary> = emptyList()
+    ): Result<Int> = runCatching {
+        val existing = dao.getAllCompetitionsOnce().map { it.toDomain() }
+        val discovered = apiManager.discoverGlobalCompetitions(existing, liveFixtures)
+        if (discovered.isNotEmpty()) {
+            dao.upsertCompetitions(discovered.map { it.toEntity() })
+        }
+        discovered.size
     }
 
     suspend fun loadFullMatchAnalysis(fixture: FixtureSummary): MatchAnalysis {
@@ -703,4 +729,64 @@ class GoalBinRepository(
         val arr = JSONArray(json)
         (0 until arr.length()).map { arr.optString(it) }
     }.getOrDefault(emptyList())
+
+    private fun listToJson(items: List<String>): String = JSONArray(items).toString()
+
+    private fun CompetitionRecord.toEntity(): CompetitionEntity = CompetitionEntity(
+        id = id,
+        slug = slug,
+        officialName = officialName,
+        alternativeNamesJson = listToJson(alternativeNames),
+        country = country,
+        confederation = confederation.name,
+        competitionType = competitionType.name,
+        gender = gender.name,
+        ageCategory = ageCategory.name,
+        divisionLevel = divisionLevel,
+        season = season,
+        availableSeasonsJson = listToJson(availableSeasons),
+        startDate = startDate,
+        endDate = endDate,
+        status = status.name,
+        teamCount = teamCount,
+        availableFixturesCount = availableFixturesCount,
+        availableStatisticsJson = listToJson(availableStatistics),
+        availableBettingMarketsJson = listToJson(availableBettingMarkets),
+        dataProvider = dataProvider,
+        lastUpdatedUtc = lastUpdatedUtc,
+        hasMissingFixtures = hasMissingFixtures,
+        hasMissingStats = hasMissingStats,
+        missingDataReason = missingDataReason,
+        logoUrl = logoUrl,
+        discoveryChange = discoveryChange.name
+    )
+
+    private fun CompetitionEntity.toDomain(): CompetitionRecord = CompetitionRecord(
+        id = id,
+        slug = slug,
+        officialName = officialName,
+        alternativeNames = parseStringArray(alternativeNamesJson),
+        country = country,
+        confederation = runCatching { Confederation.valueOf(confederation) }.getOrDefault(Confederation.GLOBAL),
+        competitionType = runCatching { CompetitionType.valueOf(competitionType) }.getOrDefault(CompetitionType.OTHER),
+        gender = runCatching { CompetitionGender.valueOf(gender) }.getOrDefault(CompetitionGender.UNKNOWN),
+        ageCategory = runCatching { AgeCategory.valueOf(ageCategory) }.getOrDefault(AgeCategory.SENIOR),
+        divisionLevel = divisionLevel,
+        season = season,
+        availableSeasons = parseStringArray(availableSeasonsJson),
+        startDate = startDate,
+        endDate = endDate,
+        status = runCatching { CompetitionStatus.valueOf(status) }.getOrDefault(CompetitionStatus.UNKNOWN),
+        teamCount = teamCount,
+        availableFixturesCount = availableFixturesCount,
+        availableStatistics = parseStringArray(availableStatisticsJson),
+        availableBettingMarkets = parseStringArray(availableBettingMarketsJson),
+        dataProvider = dataProvider,
+        lastUpdatedUtc = lastUpdatedUtc,
+        hasMissingFixtures = hasMissingFixtures,
+        hasMissingStats = hasMissingStats,
+        missingDataReason = missingDataReason,
+        logoUrl = logoUrl,
+        discoveryChange = runCatching { DiscoveryChangeType.valueOf(discoveryChange) }.getOrDefault(DiscoveryChangeType.NONE)
+    )
 }

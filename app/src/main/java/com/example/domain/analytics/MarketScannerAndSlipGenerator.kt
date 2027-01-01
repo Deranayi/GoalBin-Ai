@@ -112,6 +112,7 @@ object MarketScanner {
         val p2hBtts = (1.0 - StatisticalEngine.poissonPmf(0, lh2)) * (1.0 - StatisticalEngine.poissonPmf(0, la2))
 
         val matrix1H = StatisticalEngine.buildScoreMatrix(lh1, la1, maxGoals = 4)
+        val matrix2H = StatisticalEngine.buildScoreMatrix(lh2, la2, maxGoals = 4)
         var p1hHome = 0.0; var p1hDraw = 0.0; var p1hAway = 0.0
         for (h in matrix1H.indices) for (a in matrix1H[h].indices) {
             when {
@@ -174,6 +175,11 @@ object MarketScanner {
                 ev != null -> ev >= 0.025 && p >= 0.42
                 else -> p >= 0.62 && predConf >= 58
             }
+            val provenance = when {
+                bookOdds != null -> com.example.domain.model.DataProvenance.VERIFIED
+                else -> com.example.domain.model.DataProvenance.STATISTICAL_ESTIMATE
+            }
+            val conf10 = ((predConf * 0.65 + dataConfidence * 0.35) / 10.0).toInt().coerceIn(1, 10)
             markets.add(
                 EvaluatedMarket(
                     fixtureId = fixture.id,
@@ -198,7 +204,9 @@ object MarketScanner {
                     isModeledOnly = isModeledOnly,
                     supportingReasons = support,
                     againstReasons = against,
-                    correlationTag = correlationTag
+                    correlationTag = correlationTag,
+                    provenance = provenance,
+                    confidenceOutOf10 = conf10
                 )
             )
         }
@@ -296,10 +304,53 @@ object MarketScanner {
             )
         }
 
-        val sortedByValue = markets.sortedByDescending { it.valueScore }
-        val bestStat = markets.filter { it.category in listOf(MarketCategory.RESULT, MarketCategory.GOALS, MarketCategory.BTTS) && it.marketKey != "OU" || it.selectionKey in listOf("O1.5", "O2.5", "U2.5", "U3.5") }
-            .maxByOrNull { it.estimatedProbability * (it.dataConfidence / 100.0) }
+        // 7. Comprehensive global market suite (extended goals, halves, handicaps, combos, corners, cards, shots, fouls, offsides)
+        ComprehensiveMarketBuilder.emitExtendedMarkets(
+            fixture = fixture,
+            lh = lh,
+            la = la,
+            lh1 = lh1,
+            la1 = la1,
+            lh2 = lh2,
+            la2 = la2,
+            pHome = pHome,
+            pDraw = pDraw,
+            pAway = pAway,
+            pNoGoal = pNoGoal,
+            matrix = matrix,
+            matrix1H = matrix1H,
+            matrix2H = matrix2H,
+            expectedCorners = expectedCorners,
+            expectedCards = expectedCards,
+            homeStats = homeStats,
+            awayStats = awayStats,
+            addMarket = ::addMarket
+        )
+
+        val sortedByValue = markets.sortedByDescending(::opportunityScore)
+        val (lowestRec, balancedRec, riskyRec) = ComprehensiveMarketBuilder.buildThreeTierRecommendations(
+            markets = sortedByValue,
+            dataConfidence = dataConfidence
+        )
+        val unavailableMarkets = ComprehensiveMarketBuilder.buildUnavailableMarkets(
+            lineup = lineup,
+            absences = absences,
+            homeStats = homeStats,
+            awayStats = awayStats
+        )
+        val checklist = ComprehensiveMarketBuilder.buildAnalysisChecklist(
+            fixture = fixture,
+            hasRealOdds = hasRealOdds,
+            homeStats = homeStats,
+            awayStats = awayStats,
+            absences = absences,
+            lineup = lineup,
+            h2hSummary = h2hSummary
+        )
+        val bestStat = lowestRec.market ?: markets.filter { it.category in listOf(MarketCategory.RESULT, MarketCategory.GOALS, MarketCategory.BTTS) }
+            .maxByOrNull(::opportunityScore)
         val bestValue = markets.firstOrNull { it.expectedValue != null && it.expectedValue > 0.02 }
+            ?: balancedRec.market
             ?: sortedByValue.firstOrNull { it.isRecommended }
 
         val rejected = markets.filter { !it.isRecommended }.take(6).map { m ->
@@ -343,7 +394,12 @@ object MarketScanner {
             h2hSummary = h2hSummary,
             dataCoverageNotes = coverageNotes,
             sourceProvider = fixture.sourceProvider,
-            generatedAtUtc = System.currentTimeMillis()
+            generatedAtUtc = System.currentTimeMillis(),
+            lowestRiskRec = lowestRec,
+            balancedRiskRec = balancedRec,
+            slightlyRiskyRec = riskyRec,
+            unavailableMarkets = unavailableMarkets,
+            analysisChecklist = checklist
         )
     }
 
@@ -560,9 +616,12 @@ object MarketScanner {
         val isNoBet = chosen.size < 3
         val anySimulation = chosen.any { it.isFairOddsOnly }
         val combinedOdds = if (!isNoBet) chosen.fold(1.0) { acc, s -> acc * s.oddsUsed } else null
-        val combinedProb = if (!isNoBet) chosen.fold(1.0) { acc, s -> acc * s.estimatedProbability } else null
+        val rawCombinedProb = if (!isNoBet) chosen.fold(1.0) { acc, s -> acc * s.estimatedProbability } else null
+        val duplicateTags = chosen.count { it.correlationFlag }
+        val corrFactor = if (duplicateTags > 0) Math.pow(0.90, duplicateTags.toDouble()) else 1.0
+        val adjustedCombinedProb = rawCombinedProb?.let { (it * corrFactor).coerceIn(0.01, 0.99) }
         val corrWarning = if (chosen.any { it.correlationFlag }) {
-            "Multiple selections share similar market profile (${chosen.firstOrNull { it.correlationFlag }?.marketName}); joint probability assumes independence."
+            "Correlated selections detected (${chosen.firstOrNull { it.correlationFlag }?.marketName}) — joint probability adjusted by ${format1((1.0 - corrFactor) * 100)}%."
         } else null
 
         return BettingSlip(
@@ -572,7 +631,7 @@ object MarketScanner {
             version = 1,
             selections = if (isNoBet) emptyList() else chosen,
             combinedOdds = combinedOdds,
-            combinedProbability = combinedProb,
+            combinedProbability = adjustedCombinedProb,
             isSimulation = anySimulation,
             isNoBet = isNoBet,
             noBetReason = if (isNoBet) {
@@ -581,7 +640,8 @@ object MarketScanner {
             correlationWarning = corrWarning,
             versionNote = "Initial daily statistical scan",
             createdAtUtc = nowUtc,
-            updatedAtUtc = nowUtc
+            updatedAtUtc = nowUtc,
+            adjustedCombinedProbability = adjustedCombinedProb
         )
     }
 
