@@ -19,7 +19,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.deranayi.goalbinai"
+        applicationId = "com.deranayi.goalbinaipro"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
