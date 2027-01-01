@@ -484,38 +484,39 @@ object MarketScanner {
             val pick = when (tier) {
                 SlipTier.SAFE -> analysis.markets
                     .filter {
-                        it.category in listOf(MarketCategory.RESULT, MarketCategory.GOALS) &&
-                            it.estimatedProbability in 0.68..0.92 &&
-                            it.dataConfidence >= 45 &&
-                            it.marketKey in listOf("DC", "DNB", "OU") &&
+                        it.riskLevel == RiskLevel.LOW &&
+                            it.category in listOf(MarketCategory.RESULT, MarketCategory.GOALS, MarketCategory.BTTS) &&
+                            it.estimatedProbability in LOW_RISK_PROB_RANGE &&
+                            it.dataConfidence >= 40 &&
                             it.selectionKey !in listOf("O3.5", "O4.5", "U1.5", "U0.5")
                     }
-                    .maxByOrNull { it.estimatedProbability * (it.dataConfidence / 100.0) }
+                    .maxByOrNull(::opportunityScore)
+                    ?: analysis.markets
+                        .filter {
+                            it.category in listOf(MarketCategory.RESULT, MarketCategory.GOALS) &&
+                                it.estimatedProbability in LOW_RISK_PROB_RANGE &&
+                                it.dataConfidence >= 40
+                        }
+                        .maxByOrNull(::opportunityScore)
 
                 SlipTier.NORMAL -> analysis.markets
                     .filter {
-                        it.category in listOf(MarketCategory.RESULT, MarketCategory.GOALS, MarketCategory.BTTS) &&
-                            it.estimatedProbability in 0.48..0.78 &&
-                            it.dataConfidence >= 42
+                        it.riskLevel == RiskLevel.MEDIUM &&
+                            it.estimatedProbability in MEDIUM_RISK_PROB_RANGE &&
+                            it.dataConfidence >= 40
                     }
-                    .maxByOrNull { it.valueScore + (if (it.expectedValue != null && it.expectedValue > 0) 20 else 0) }
+                    .maxByOrNull(::opportunityScore)
 
                 SlipTier.RISKY -> analysis.markets
                     .filter {
-                        it.estimatedProbability in 0.25..0.58 &&
-                            it.fairOdds >= 1.72 &&
+                        it.riskLevel == RiskLevel.HIGH &&
+                            it.estimatedProbability in HIGH_RISK_PROB_RANGE &&
                             it.dataConfidence >= 40
                     }
-                    .maxByOrNull { (it.expectedValue ?: 0.0) * 100.0 + it.valueScore * 0.6 }
+                    .maxByOrNull(::opportunityScore)
             }
             pick?.let { analysis to it }
-        }.sortedByDescending { (_, m) ->
-            when (tier) {
-                SlipTier.SAFE -> m.estimatedProbability * 100.0 + m.dataConfidence * 0.3
-                SlipTier.NORMAL -> m.valueScore.toDouble()
-                SlipTier.RISKY -> (m.expectedValue ?: 0.0) * 150.0 + m.valueScore * 0.5
-            }
-        }
+        }.sortedByDescending { (_, m) -> opportunityScore(m) }
 
         for ((analysis, market) in candidatePool) {
             if (chosen.size >= 3) break

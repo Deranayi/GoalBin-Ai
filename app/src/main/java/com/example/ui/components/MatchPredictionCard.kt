@@ -85,9 +85,12 @@ import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
+import com.example.domain.analytics.StatisticalEngine
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.MatchStatus
+import com.example.domain.model.PredictionRecord
 import com.example.domain.model.RiskLevel
+import com.example.domain.model.SlipSelection
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.AnimationIntensity
 import com.example.ui.theme.CrimsonRisk
@@ -304,6 +307,135 @@ fun buildMatchPredictionCardData(
 }
 
 /**
+ * Matches the exact probability-to-risk-tier thresholds used by the Home screen scanner.
+ */
+fun riskLevelForProbability(prob: Double): RiskLevel = when {
+    prob >= 0.72 -> RiskLevel.LOW
+    prob >= 0.52 -> RiskLevel.MEDIUM
+    prob >= 0.34 -> RiskLevel.HIGH
+    else -> RiskLevel.VERY_HIGH
+}
+
+/**
+ * Builds a unified [MatchPredictionCardData] from an AI Slip [SlipSelection]
+ * using the same risk badge labels and value score formula as the Home screen.
+ */
+fun buildMatchPredictionCardDataFromSlipSelection(
+    selection: SlipSelection,
+    homeLogoUrl: String?,
+    awayLogoUrl: String?,
+    status: MatchStatus,
+    strings: AppStrings,
+    language: AppLanguage,
+    scoreText: String? = null,
+    cardId: String = "slip_${selection.fixtureId}_${selection.marketKey}_${selection.selectionKey}"
+): MatchPredictionCardData {
+    val riskText = when (selection.riskLevel) {
+        RiskLevel.LOW -> strings.riskLow
+        RiskLevel.MEDIUM -> strings.riskMedium
+        RiskLevel.HIGH -> slightlyRiskyText(language)
+        RiskLevel.VERY_HIGH -> strings.riskVeryHigh
+    }
+    val valueScore = StatisticalEngine.computeValueScore(
+        estimatedProb = selection.estimatedProbability,
+        expectedValue = selection.expectedValue,
+        dataConfidence = selection.dataConfidence,
+        modelUncertainty = 1.35
+    )
+    return MatchPredictionCardData(
+        id = cardId,
+        homeTeamName = selection.homeTeam,
+        awayTeamName = selection.awayTeam,
+        homeLogoUrl = homeLogoUrl,
+        awayLogoUrl = awayLogoUrl,
+        leagueName = selection.leagueName,
+        marketName = DynamicTextLocalizer.marketName(selection.marketKey, selection.marketName, strings),
+        selectionLabel = DynamicTextLocalizer.selectionLabel(
+            selection.marketKey,
+            selection.selectionKey,
+            selection.selectionLabel,
+            strings
+        ),
+        riskLevel = selection.riskLevel,
+        riskBadgeText = riskText,
+        kickoffUtc = selection.kickoffUtc,
+        status = status,
+        modelProbability = selection.estimatedProbability,
+        displayOdds = selection.oddsUsed,
+        oddsLabel = if (selection.isFairOddsOnly) strings.fairShort else strings.bookmakerOdds,
+        valueScore = valueScore,
+        predictionConfidence = selection.predictionConfidence,
+        dataConfidence = selection.dataConfidence,
+        modelProbLabel = strings.estProb,
+        valueScoreLabel = strings.valueScore,
+        predictionConfidenceLabel = strings.predictionConfidence,
+        dataConfidenceLabel = strings.dataConfidence,
+        vsLabel = strings.vsLabel,
+        scoreText = scoreText
+    )
+}
+
+/**
+ * Builds a unified [MatchPredictionCardData] from a single tracked [PredictionRecord]
+ * while preserving the immutable pre-match probability, odds, and confidence snapshot.
+ */
+fun buildMatchPredictionCardDataFromPredictionRecord(
+    record: PredictionRecord,
+    homeLogoUrl: String?,
+    awayLogoUrl: String?,
+    status: MatchStatus,
+    strings: AppStrings,
+    language: AppLanguage,
+    scoreText: String? = null
+): MatchPredictionCardData {
+    val riskLevel = riskLevelForProbability(record.originalProbability)
+    val riskText = when (riskLevel) {
+        RiskLevel.LOW -> strings.riskLow
+        RiskLevel.MEDIUM -> strings.riskMedium
+        RiskLevel.HIGH -> slightlyRiskyText(language)
+        RiskLevel.VERY_HIGH -> strings.riskVeryHigh
+    }
+    val valueScore = StatisticalEngine.computeValueScore(
+        estimatedProb = record.originalProbability,
+        expectedValue = record.originalEv,
+        dataConfidence = record.dataConfidence,
+        modelUncertainty = 1.35
+    )
+    val displayOdds = record.originalOdds ?: record.fairOdds
+    return MatchPredictionCardData(
+        id = record.id,
+        homeTeamName = record.homeTeam,
+        awayTeamName = record.awayTeam,
+        homeLogoUrl = homeLogoUrl,
+        awayLogoUrl = awayLogoUrl,
+        leagueName = record.leagueName,
+        marketName = DynamicTextLocalizer.marketName(record.marketKey, record.marketName, strings),
+        selectionLabel = DynamicTextLocalizer.selectionLabel(
+            record.marketKey,
+            record.selectionKey,
+            record.selectionLabel,
+            strings
+        ),
+        riskLevel = riskLevel,
+        riskBadgeText = riskText,
+        kickoffUtc = record.kickoffUtc,
+        status = status,
+        modelProbability = record.originalProbability,
+        displayOdds = displayOdds,
+        oddsLabel = if (record.originalOdds != null) strings.bookmakerOdds else strings.fairShort,
+        valueScore = valueScore,
+        predictionConfidence = record.predictionConfidence,
+        dataConfidence = record.dataConfidence,
+        modelProbLabel = strings.estProb,
+        valueScoreLabel = strings.valueScore,
+        predictionConfidenceLabel = strings.predictionConfidence,
+        dataConfidenceLabel = strings.dataConfidence,
+        vsLabel = strings.vsLabel,
+        scoreText = scoreText
+    )
+}
+
+/**
  * Futuristic obsidian-emerald glassmorphism football prediction card.
  *
  * Adapts smoothly across compact mobile screens, wide foldables/tablets,
@@ -318,7 +450,11 @@ fun MatchPredictionCard(
     modifier: Modifier = Modifier,
     onPredictionClick: () -> Unit = onClick,
     isFavorite: Boolean = false,
-    onFavoriteClick: (() -> Unit)? = null
+    onFavoriteClick: (() -> Unit)? = null,
+    statusBadgeText: String? = null,
+    statusBadgeColor: Color? = null,
+    footerNote: String? = null,
+    trailingHeaderContent: (@Composable () -> Unit)? = null
 ) {
     val s = LocalAppStrings.current
     val animConfig = LocalAnimationConfig.current
@@ -712,6 +848,7 @@ fun MatchPredictionCard(
                                         )
                                     }
                                 }
+                                trailingHeaderContent?.invoke()
                             }
                         }
 
@@ -919,6 +1056,48 @@ fun MatchPredictionCard(
                             trackColor = tierTheme.trackDark,
                             language = language
                         )
+                    }
+                }
+
+                if (!statusBadgeText.isNullOrBlank() || !footerNote.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!statusBadgeText.isNullOrBlank()) {
+                            val badgeAccent = statusBadgeColor ?: tierTheme.accentCore
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = badgeAccent.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = statusBadgeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = badgeAccent,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        if (!footerNote.isNullOrBlank()) {
+                            Text(
+                                text = footerNote,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp
+                                ),
+                                color = MatchCardPalette.TextSoft.copy(alpha = 0.85f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }

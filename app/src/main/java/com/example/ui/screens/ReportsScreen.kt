@@ -67,9 +67,11 @@ import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.EmptyAnalyticsState
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.KickoffCountdownBadge
+import com.example.ui.components.MatchPredictionCard
 import com.example.ui.components.ReliabilityArcGauge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamLogoPair
+import com.example.ui.components.buildMatchPredictionCardDataFromPredictionRecord
 import com.example.ui.components.findTeamLogos
 import com.example.ui.components.splitMatchTitleTeams
 import com.example.ui.theme.GoalBinThemeDefaults
@@ -427,101 +429,64 @@ private fun TrackedBetsTabContent(
             }
         } else {
             items(state.predictions, key = { it.id }) { pred ->
-                val (badgeLabel, bg, fg) = settlementStyle(pred.settlement, s, ext)
+                val (badgeLabel, _, fg) = settlementStyle(pred.settlement, s, ext)
                 val canDelete = pred.settlement == SelectionSettlement.PENDING && pred.kickoffUtc > now
-                val mLoc = DynamicTextLocalizer.marketName(pred.marketKey, pred.marketName, s)
-                val sLoc = DynamicTextLocalizer.selectionLabel(pred.marketKey, pred.selectionKey, pred.selectionLabel, s)
-
+                val matchedFixture = state.fixtures.firstOrNull { it.id == pred.fixtureId }
+                val predStatus = matchedFixture?.status ?: if (pred.settlement == SelectionSettlement.PENDING && pred.kickoffUtc > now) {
+                    MatchStatus.SCHEDULED
+                } else {
+                    MatchStatus.FINISHED
+                }
+                val scoreText = if (
+                    matchedFixture?.homeScore != null && matchedFixture.awayScore != null &&
+                    (predStatus == MatchStatus.LIVE || predStatus == MatchStatus.HALFTIME || predStatus == MatchStatus.FINISHED)
+                ) {
+                    "${LocalizedFormatter.formatInt(matchedFixture.homeScore, lang)} : ${LocalizedFormatter.formatInt(matchedFixture.awayScore, lang)}"
+                } else null
                 val predIdx = state.predictions.indexOf(pred).coerceAtLeast(0)
                 val (hLogo, aLogo) = findTeamLogos(state.fixtures, pred.fixtureId, pred.homeTeam, pred.awayTeam)
-                GoalBinCard(
+                val footerText = if (canDelete) {
+                    "${pred.modelVersion} · ${pred.dataSources}"
+                } else {
+                    "${pred.modelVersion} · ${pred.dataSources} · ${s.evtLockedPreMatch}"
+                }
+
+                MatchPredictionCard(
+                    data = buildMatchPredictionCardDataFromPredictionRecord(
+                        record = pred,
+                        homeLogoUrl = hLogo,
+                        awayLogoUrl = aLogo,
+                        status = predStatus,
+                        strings = s,
+                        language = lang,
+                        scoreText = scoreText
+                    ),
+                    language = lang,
+                    oddsFormat = state.settings.oddsFormat,
+                    onClick = {},
+                    onPredictionClick = {},
+                    statusBadgeText = badgeLabel,
+                    statusBadgeColor = fg,
+                    footerNote = footerText,
+                    trailingHeaderContent = if (canDelete) {
+                        {
+                            IconButton(
+                                onClick = { onRequestDeletePrediction(pred.id) },
+                                modifier = Modifier.testTag("delete_pred_${pred.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.DeleteOutline,
+                                    contentDescription = s.removeBet,
+                                    tint = ext.danger,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else null,
                     modifier = Modifier
                         .animateItem()
                         .goalBinAnimatedEntry(index = predIdx, triggerKey = "pred_${pred.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TeamLogoPair(pred.homeTeam, hLogo, pred.awayTeam, aLogo, sizeDp = 24)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "${pred.homeTeam} ${s.vsLabel} ${pred.awayTeam}",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "${pred.leagueName} · $mLoc",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusPill(badgeLabel, bg, fg)
-                            if (canDelete) {
-                                IconButton(
-                                    onClick = { onRequestDeletePrediction(pred.id) },
-                                    modifier = Modifier.testTag("delete_pred_${pred.id}")
-                                ) {
-                                    Icon(
-                                        Icons.Default.DeleteOutline,
-                                        contentDescription = s.removeBet,
-                                        tint = ext.danger,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    if (pred.kickoffUtc > 0L) {
-                        val predStatus = if (pred.settlement == SelectionSettlement.PENDING && pred.kickoffUtc > now) {
-                            MatchStatus.SCHEDULED
-                        } else {
-                            MatchStatus.FINISHED
-                        }
-                        KickoffCountdownBadge(
-                            kickoffUtc = pred.kickoffUtc,
-                            status = predStatus,
-                            language = lang,
-                            compact = false
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(sLoc, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ext.positive)
-                        Text(
-                            "${LocalizedFormatter.formatPercent(pred.originalProbability * 100, lang)} · ${s.fairShort} ${LocalizedFormatter.formatDecimal(pred.fairOdds, lang)}",
-                            style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    DualConfidenceMeters(pred.predictionConfidence, pred.dataConfidence, lang)
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("${pred.modelVersion} · ${pred.dataSources}", style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                        if (!canDelete) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = ext.textMuted, modifier = Modifier.size(13.dp))
-                                Text(s.evtLockedPreMatch, style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
         item { Spacer(Modifier.height(92.dp)) }

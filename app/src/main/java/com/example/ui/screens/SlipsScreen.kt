@@ -80,10 +80,9 @@ import com.example.ui.components.DashedTicketDivider
 import com.example.ui.components.DualConfidenceMeters
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.IsometricPitchEmptyState
-import com.example.ui.components.KickoffCountdownBadge
-import com.example.ui.components.RiskBadge
+import com.example.ui.components.MatchPredictionCard
 import com.example.ui.components.StatusPill
-import com.example.ui.components.TeamLogoPair
+import com.example.ui.components.buildMatchPredictionCardDataFromSlipSelection
 import com.example.ui.components.findTeamLogos
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
@@ -457,83 +456,57 @@ private fun FullSlipCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    // Sleek hairline-divided leg rows (exact reference mockup layout)
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    // Unified Home-style prediction cards for every match leg in the AI Slip
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         slip.selections.forEachIndexed { idx, sel ->
-                            val mLoc = DynamicTextLocalizer.marketName(sel.marketKey, sel.marketName, s)
-                            val sLoc = DynamicTextLocalizer.selectionLabel(sel.marketKey, sel.selectionKey, sel.selectionLabel, s)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            val matchedFixture = fixtures.firstOrNull { it.id == sel.fixtureId }
+                            val (hLogo, aLogo) = findTeamLogos(fixtures, sel.fixtureId, sel.homeTeam, sel.awayTeam)
+                            val selStatus = matchedFixture?.status ?: if (sel.settlement == SelectionSettlement.PENDING && sel.kickoffUtc > now) {
+                                MatchStatus.SCHEDULED
+                            } else {
+                                MatchStatus.FINISHED
+                            }
+                            val scoreText = if (
+                                matchedFixture?.homeScore != null && matchedFixture.awayScore != null &&
+                                (selStatus == MatchStatus.LIVE || selStatus == MatchStatus.HALFTIME || selStatus == MatchStatus.FINISHED)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val (hLogo, aLogo) = findTeamLogos(fixtures, sel.fixtureId, sel.homeTeam, sel.awayTeam)
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        TeamLogoPair(sel.homeTeam, hLogo, sel.awayTeam, aLogo, sizeDp = 22)
-                                        Text(
-                                            "${sel.homeTeam} ${s.vsLabel} ${sel.awayTeam}",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    RiskBadge(sel.riskLevel)
-                                }
-                                if (sel.kickoffUtc > 0L) {
-                                    val selStatus = if (sel.settlement == SelectionSettlement.PENDING && sel.kickoffUtc > System.currentTimeMillis()) {
-                                        MatchStatus.SCHEDULED
-                                    } else {
-                                        MatchStatus.FINISHED
-                                    }
-                                    KickoffCountdownBadge(
-                                        kickoffUtc = sel.kickoffUtc,
-                                        status = selStatus,
-                                        language = language,
-                                        compact = false
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "$sLoc @ ${LocalizedFormatter.formatOdds(sel.oddsUsed, oddsFormat, language)}",
-                                        style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
-                                        color = tierColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        "$mLoc · ${LocalizedFormatter.formatPercent(sel.estimatedProbability * 100, language)}",
-                                        style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Text(
-                                    translatedTexts["slip_rat_${slip.id}_$idx"]
-                                        ?: DynamicTextLocalizer.slipRationale(slip.tier, sel.estimatedProbability, sel.dataConfidence, sel.oddsUsed, s),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                                )
-                                DualConfidenceMeters(sel.predictionConfidence, sel.dataConfidence, language)
+                                "${LocalizedFormatter.formatInt(matchedFixture.homeScore, language)} : ${LocalizedFormatter.formatInt(matchedFixture.awayScore, language)}"
+                            } else null
+                            val rationaleText = translatedTexts["slip_rat_${slip.id}_$idx"]
+                                ?: DynamicTextLocalizer.slipRationale(slip.tier, sel.estimatedProbability, sel.dataConfidence, sel.oddsUsed, s)
+                            val legStatusBadge = if (sel.settlement != SelectionSettlement.PENDING) {
+                                DynamicTextLocalizer.settlement(sel.settlement, s)
+                            } else null
+                            val legStatusColor = when (sel.settlement) {
+                                SelectionSettlement.WON, SelectionSettlement.HALF_WON -> ext.positive
+                                SelectionSettlement.LOST -> ext.danger
+                                SelectionSettlement.HALF_LOST -> ext.warning
+                                SelectionSettlement.VOID -> ext.textMuted
+                                SelectionSettlement.PENDING -> null
                             }
-                            if (idx < slip.selections.lastIndex) {
-                                androidx.compose.material3.HorizontalDivider(color = ext.borderSubtle)
-                            }
+
+                            MatchPredictionCard(
+                                data = buildMatchPredictionCardDataFromSlipSelection(
+                                    selection = sel,
+                                    homeLogoUrl = hLogo,
+                                    awayLogoUrl = aLogo,
+                                    status = selStatus,
+                                    strings = s,
+                                    language = language,
+                                    scoreText = scoreText,
+                                    cardId = "slip_${slip.id}_${idx}_${sel.fixtureId}"
+                                ),
+                                language = language,
+                                oddsFormat = oddsFormat,
+                                onClick = {},
+                                onPredictionClick = {},
+                                statusBadgeText = legStatusBadge,
+                                statusBadgeColor = legStatusColor,
+                                footerNote = rationaleText
+                            )
                         }
                     }
 
