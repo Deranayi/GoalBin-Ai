@@ -70,6 +70,7 @@ import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
+import com.example.domain.analytics.MarketScanner
 import com.example.domain.model.BettingSlip
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
@@ -83,10 +84,11 @@ import com.example.ui.components.GoalBinCard
 import com.example.ui.components.IsometricPitchEmptyState
 import com.example.ui.components.KickoffCountdownBadge
 import com.example.ui.components.MatchPredictionCard
-import com.example.ui.components.MatchPredictionCardData
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ShimmerSkeletonCard
 import com.example.ui.components.StadiumRadarOverlay
+import com.example.ui.components.buildMatchPredictionCardData
+import com.example.ui.components.slightlyRiskyText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
 import com.example.ui.components.TeamLogoPair
@@ -749,13 +751,26 @@ private fun CompactLiveMatchRow(
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
-    // Approximate simple win-share bar from real bookmaker odds when available, else balanced 50%
-    val homeProbShare = if (fixture.homeBookOdds != null && fixture.awayBookOdds != null && fixture.homeBookOdds > 1.0 && fixture.awayBookOdds > 1.0) {
-        val ph = 1.0 / fixture.homeBookOdds
-        val pa = 1.0 / fixture.awayBookOdds
-        (ph / (ph + pa)).toFloat().coerceIn(0.1f, 0.9f)
-    } else {
-        0.5f
+    // Use the same MarketScanner algorithm as the Home prediction cards
+    val homeProbShare = remember(
+        fixture.id,
+        fixture.status,
+        fixture.homeScore,
+        fixture.awayScore,
+        fixture.homeBookOdds,
+        fixture.drawBookOdds,
+        fixture.awayBookOdds,
+        fixture.over25BookOdds,
+        fixture.under25BookOdds,
+        fixture.homeTeam.form,
+        fixture.awayTeam.form,
+        fixture.homeTeam.played,
+        fixture.homeTeam.points,
+        fixture.awayTeam.played,
+        fixture.awayTeam.points
+    ) {
+        val analysis = MarketScanner.analyzeFixture(fixture)
+        analysis.homeWinProb.toFloat().coerceIn(0.05f, 0.95f)
     }
 
     GoalBinCard(
@@ -968,44 +983,14 @@ private fun OpportunityCard(
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
-    val riskText = when (market.riskLevel) {
-        RiskLevel.LOW -> s.riskLow
-        RiskLevel.MEDIUM -> s.riskMedium
-        RiskLevel.HIGH -> slightlyRiskyText(language)
-        RiskLevel.VERY_HIGH -> s.riskVeryHigh
-    }
-    val displayOdds = market.bookmakerOdds ?: market.fairOdds
-    val oddsLabel = if (market.bookmakerOdds != null) s.bookmakerOdds else s.fairShort
-
-    val cardData = MatchPredictionCardData(
-        id = "${market.fixtureId}_${market.marketKey}_${market.selectionKey}",
-        homeTeamName = market.homeTeam,
-        awayTeamName = market.awayTeam,
-        homeLogoUrl = homeLogoUrl,
-        awayLogoUrl = awayLogoUrl,
-        leagueName = market.leagueName,
-        marketName = DynamicTextLocalizer.marketName(market.marketKey, market.marketName, s),
-        selectionLabel = DynamicTextLocalizer.selectionLabel(
-            market.marketKey,
-            market.selectionKey,
-            market.selectionLabel,
-            s
-        ),
-        riskLevel = market.riskLevel,
-        riskBadgeText = riskText,
+    val cardData = buildMatchPredictionCardData(
+        market = market,
         kickoffUtc = kickoffUtc,
         status = status,
-        modelProbability = market.estimatedProbability,
-        displayOdds = displayOdds,
-        oddsLabel = oddsLabel,
-        valueScore = market.valueScore,
-        predictionConfidence = market.predictionConfidence,
-        dataConfidence = market.dataConfidence,
-        modelProbLabel = s.estProb,
-        valueScoreLabel = s.valueScore,
-        predictionConfidenceLabel = s.predictionConfidence,
-        dataConfidenceLabel = s.dataConfidence,
-        vsLabel = s.vsLabel
+        homeLogoUrl = homeLogoUrl,
+        awayLogoUrl = awayLogoUrl,
+        strings = s,
+        language = language
     )
 
     MatchPredictionCard(
@@ -1016,10 +1001,4 @@ private fun OpportunityCard(
         onPredictionClick = onClick,
         modifier = modifier.padding(horizontal = 16.dp)
     )
-}
-
-private fun slightlyRiskyText(language: AppLanguage): String = when (language) {
-    AppLanguage.PERSIAN -> "کمی ریسکی"
-    AppLanguage.SORANI -> "کەمێک مەترسیدار"
-    AppLanguage.ENGLISH -> "Slightly Risky"
 }

@@ -31,6 +31,7 @@ import com.example.data.remote.PublicTranslator
 import com.example.data.remote.StandingsEntry
 import com.example.domain.model.LeagueInfo
 import com.example.domain.model.ProviderHealth
+import com.example.domain.model.RiskLevel
 import com.example.ui.theme.AnimationIntensity
 import com.example.ui.theme.AnimationStyle
 import com.example.ui.theme.ThemeMode
@@ -921,25 +922,24 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             )
 
             val analysis = MarketScanner.analyzeFixture(fixtureForAnalysis)
-            val sortedAll = analysis.markets.sortedWith(
-                compareByDescending<EvaluatedMarket> { it.estimatedProbability }.thenByDescending { it.valueScore }
+            val safeOptions = MarketScanner.selectTierMarketsForAnalysis(
+                analysis = analysis,
+                riskLevel = RiskLevel.LOW,
+                probRange = MarketScanner.LOW_RISK_PROB_RANGE,
+                limit = 4
             )
-
-            val safeOptions = sortedAll
-                .filter { it.estimatedProbability >= 0.62 }
-                .take(4)
-
-            val safeKeys = safeOptions.map { "${it.marketKey}_${it.selectionKey}" }.toSet()
-            val normalOptions = sortedAll
-                .filter { "${it.marketKey}_${it.selectionKey}" !in safeKeys && it.estimatedProbability in 0.44..0.70 }
-                .sortedByDescending { it.valueScore }
-                .take(4)
-
-            val usedKeys = safeKeys + normalOptions.map { "${it.marketKey}_${it.selectionKey}" }.toSet()
-            val slightlyRiskyOptions = sortedAll
-                .filter { "${it.marketKey}_${it.selectionKey}" !in usedKeys && it.estimatedProbability in 0.24..0.52 && it.fairOdds >= 1.85 }
-                .sortedByDescending { it.valueScore }
-                .take(4)
+            val normalOptions = MarketScanner.selectTierMarketsForAnalysis(
+                analysis = analysis,
+                riskLevel = RiskLevel.MEDIUM,
+                probRange = MarketScanner.MEDIUM_RISK_PROB_RANGE,
+                limit = 4
+            )
+            val slightlyRiskyOptions = MarketScanner.selectTierMarketsForAnalysis(
+                analysis = analysis,
+                riskLevel = RiskLevel.HIGH,
+                probRange = MarketScanner.HIGH_RISK_PROB_RANGE,
+                limit = 4
+            )
 
             _compareResult.value = CompareTeamsResult(
                 analysis = analysis,

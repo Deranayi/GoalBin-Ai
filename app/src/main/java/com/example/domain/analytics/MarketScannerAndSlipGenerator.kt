@@ -347,6 +347,51 @@ object MarketScanner {
         )
     }
 
+    val LOW_RISK_PROB_RANGE: ClosedFloatingPointRange<Double> = 0.72..0.92
+    val MEDIUM_RISK_PROB_RANGE: ClosedFloatingPointRange<Double> = 0.52..0.7199
+    val HIGH_RISK_PROB_RANGE: ClosedFloatingPointRange<Double> = 0.34..0.5199
+
+    /**
+     * Unified opportunity scoring formula used on the Home screen and across all match sections.
+     */
+    fun opportunityScore(m: EvaluatedMarket): Double {
+        val evBonus = if (m.expectedValue != null && m.expectedValue > 0.0) {
+            (m.expectedValue * 100.0).coerceAtMost(20.0)
+        } else 0.0
+        return m.valueScore * 0.60 + m.dataConfidence * 0.25 + m.predictionConfidence * 0.15 + evBonus
+    }
+
+    /**
+     * Selects the single highest-scoring opportunity for a match using the exact same
+     * ranking formula, data threshold, and probability bounds as the Home screen scanner.
+     */
+    fun selectTopOpportunityForAnalysis(analysis: MatchAnalysis): EvaluatedMarket? {
+        val eligible = analysis.markets.filter { m ->
+            m.dataConfidence >= 40 && m.estimatedProbability in 0.34..0.92 && m.riskLevel != RiskLevel.VERY_HIGH
+        }
+        return eligible.maxByOrNull(::opportunityScore)
+            ?: analysis.markets.maxByOrNull(::opportunityScore)
+    }
+
+    /**
+     * Selects top non-overlapping markets in a specific risk tier for a single match analysis
+     * using the exact same scoring formula and probability ranges as the Home screen scanner.
+     */
+    fun selectTierMarketsForAnalysis(
+        analysis: MatchAnalysis,
+        riskLevel: RiskLevel,
+        probRange: ClosedFloatingPointRange<Double>,
+        limit: Int = 4
+    ): List<EvaluatedMarket> {
+        return analysis.markets
+            .filter { m ->
+                m.riskLevel == riskLevel && m.estimatedProbability in probRange
+            }
+            .distinctBy { it.correlationTag }
+            .sortedByDescending(::opportunityScore)
+            .take(limit)
+    }
+
     /**
      * Scans all eligible upcoming fixtures and returns up to [limit] daily opportunities
      * split evenly across 3 risk tiers: Low Risk (LOW), Balanced (MEDIUM), and Slightly Risky (HIGH).
@@ -355,13 +400,6 @@ object MarketScanner {
     fun scanTopOpportunities(analyses: List<MatchAnalysis>, limit: Int = 30): List<EvaluatedMarket> {
         val perTier = (limit / 3).coerceAtLeast(1)
         val scheduled = analyses.filter { it.fixture.status == MatchStatus.SCHEDULED }
-
-        fun score(m: EvaluatedMarket): Double {
-            val evBonus = if (m.expectedValue != null && m.expectedValue > 0.0) {
-                (m.expectedValue * 100.0).coerceAtMost(20.0)
-            } else 0.0
-            return m.valueScore * 0.60 + m.dataConfidence * 0.25 + m.predictionConfidence * 0.15 + evBonus
-        }
 
         fun pickTier(riskLevel: RiskLevel, probRange: ClosedFloatingPointRange<Double>): List<EvaluatedMarket> {
             val pool = scheduled
@@ -374,7 +412,7 @@ object MarketScanner {
                         }
                         .distinctBy { it.correlationTag }
                 }
-                .sortedByDescending(::score)
+                .sortedByDescending(::opportunityScore)
 
             val selected = mutableListOf<EvaluatedMarket>()
             val usedKeys = mutableSetOf<String>()
@@ -408,9 +446,9 @@ object MarketScanner {
             return selected
         }
 
-        val lowRisk = pickTier(RiskLevel.LOW, 0.72..0.92)
-        val balanced = pickTier(RiskLevel.MEDIUM, 0.52..0.7199)
-        val slightlyRisky = pickTier(RiskLevel.HIGH, 0.34..0.5199)
+        val lowRisk = pickTier(RiskLevel.LOW, LOW_RISK_PROB_RANGE)
+        val balanced = pickTier(RiskLevel.MEDIUM, MEDIUM_RISK_PROB_RANGE)
+        val slightlyRisky = pickTier(RiskLevel.HIGH, HIGH_RISK_PROB_RANGE)
 
         return (lowRisk + balanced + slightlyRisky).take(limit)
     }

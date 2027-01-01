@@ -72,6 +72,7 @@ import com.example.core.i18n.DynamicTextLocalizer
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
+import com.example.domain.analytics.MarketScanner
 import com.example.domain.model.EvaluatedMarket
 import com.example.domain.model.FixtureSummary
 import com.example.domain.model.MatchStatus
@@ -80,11 +81,13 @@ import com.example.ui.CompareTeamsResult
 import com.example.ui.MainUiState
 import com.example.ui.components.GoalBinCard
 import com.example.ui.components.KickoffCountdownBadge
+import com.example.ui.components.MatchPredictionCard
 import com.example.ui.components.ProbabilityTriBar
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ScorelineGrid
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamBadge
+import com.example.ui.components.buildMatchPredictionCardData
 import com.example.ui.theme.GoalBinThemeDefaults
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.goalBinAnimatedEntry
@@ -970,8 +973,27 @@ private fun UpcomingScheduledMatchCard(
 ) {
     val s = LocalAppStrings.current
     val ext = GoalBinThemeDefaults.colors
+    val topPick = remember(
+        fixture.id,
+        fixture.status,
+        fixture.homeScore,
+        fixture.awayScore,
+        fixture.homeBookOdds,
+        fixture.drawBookOdds,
+        fixture.awayBookOdds,
+        fixture.over25BookOdds,
+        fixture.under25BookOdds,
+        fixture.homeTeam.form,
+        fixture.awayTeam.form
+    ) {
+        val analysis = MarketScanner.analyzeFixture(fixture)
+        MarketScanner.selectTopOpportunityForAnalysis(analysis)
+    }
+    val scoreText = if (fixture.homeScore != null && fixture.awayScore != null) {
+        "${LocalizedFormatter.formatInt(fixture.homeScore, language)} : ${LocalizedFormatter.formatInt(fixture.awayScore, language)}"
+    } else null
 
-    GoalBinCard(accentBorderColor = ext.positive.copy(alpha = 0.65f)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -989,95 +1011,39 @@ private fun UpcomingScheduledMatchCard(
                 )
                 StatusPill(s.extras.upcomingMatchFoundBadge, ext.positiveContainer, ext.positive)
             }
-            StatusPill(fixture.leagueName, ext.infoContainer, ext.info)
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TeamBadge(fixture.homeTeam.name, fixture.homeTeam.logoUrl, 36)
+            if (!fixture.venue.isNullOrBlank()) {
                 Text(
-                    text = fixture.homeTeam.name,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
+                    text = fixture.venue,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.padding(horizontal = 8.dp)
-            ) {
-                val scoreText = if (fixture.homeScore != null && fixture.awayScore != null) {
-                    "${LocalizedFormatter.formatInt(fixture.homeScore, language)} - ${LocalizedFormatter.formatInt(fixture.awayScore, language)}"
-                } else {
-                    s.vsLabel
-                }
-                Text(
-                    text = scoreText,
-                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Bold),
-                    color = ext.positive
-                )
-                KickoffCountdownBadge(
+        if (topPick != null) {
+            MatchPredictionCard(
+                data = buildMatchPredictionCardData(
+                    market = topPick,
                     kickoffUtc = fixture.kickoffUtc,
                     status = fixture.status,
+                    homeLogoUrl = fixture.homeTeam.logoUrl,
+                    awayLogoUrl = fixture.awayTeam.logoUrl,
+                    strings = s,
                     language = language,
-                    compact = true
-                )
-                if (!fixture.venue.isNullOrBlank()) {
-                    Text(
-                        text = fixture.venue,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TeamBadge(fixture.awayTeam.name, fixture.awayTeam.logoUrl, 36)
-                Text(
-                    text = fixture.awayTeam.name,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                    homeShort = fixture.homeTeam.shortName,
+                    awayShort = fixture.awayTeam.shortName,
+                    scoreText = scoreText,
+                    cardId = "cmp_upcoming_${fixture.id}"
+                ),
+                language = language,
+                oddsFormat = oddsFormat,
+                onClick = onOpenMatch,
+                onPredictionClick = onOpenMatch
+            )
         }
 
-        if (fixture.homeBookOdds != null || fixture.drawBookOdds != null || fixture.awayBookOdds != null) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                StatusPill("1: ${LocalizedFormatter.formatOdds(fixture.homeBookOdds, oddsFormat, language)}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)
-                StatusPill("X: ${LocalizedFormatter.formatOdds(fixture.drawBookOdds, oddsFormat, language)}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)
-                StatusPill("2: ${LocalizedFormatter.formatOdds(fixture.awayBookOdds, oddsFormat, language)}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
         Button(
             onClick = onOpenMatch,
             modifier = Modifier
