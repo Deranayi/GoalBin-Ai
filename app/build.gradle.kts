@@ -151,7 +151,7 @@ dependencies {
     implementation(libs.firebase.auth)
 
     // Firebase App Check
-    implementation(libs.firebase.appcheck.playintegrity)
+    implementation(libs.firebase.appcheck.recaptcha)
     implementation(libs.firebase.appcheck.debug)
 
     // Google Sign-In
