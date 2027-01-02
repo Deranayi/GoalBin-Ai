@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
@@ -795,75 +797,354 @@ fun ShimmerSkeletonCard(modifier: Modifier = Modifier) {
 }
 
 /**
- * Unified Matches Fixture Card powered by the exact same Home screen [MarketScanner]
- * algorithm and [MatchPredictionCard] visual presentation, while keeping live/FT score
- * display and the favorite star toggle.
+ * Compact Matches Fixture Card inspired by the clean two-row matchup layout:
+ * - Top row: League name on start; kickoff time badge (or live/status pill) + favorite star on end.
+ * - Body: Vertically stacked Home & Away rows (logo + name + optional live/FT score) on start;
+ *         date + live countdown pill (or status pill) on end.
  */
 @Composable
 fun FixtureRowCard(
     fixture: FixtureSummary,
     language: AppLanguage,
-    oddsFormat: OddsFormat,
+    @Suppress("UNUSED_PARAMETER") oddsFormat: OddsFormat,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     val s = LocalAppStrings.current
-    val topPick = remember(
-        fixture.id,
-        fixture.status,
-        fixture.homeScore,
-        fixture.awayScore,
-        fixture.homeBookOdds,
-        fixture.drawBookOdds,
-        fixture.awayBookOdds,
-        fixture.over25BookOdds,
-        fixture.under25BookOdds,
-        fixture.homeTeam.form,
-        fixture.awayTeam.form,
-        fixture.homeTeam.played,
-        fixture.homeTeam.points,
-        fixture.homeTeam.goalsFor,
-        fixture.homeTeam.goalsAgainst,
-        fixture.awayTeam.played,
-        fixture.awayTeam.points,
-        fixture.awayTeam.goalsFor,
-        fixture.awayTeam.goalsAgainst
+    val ext = GoalBinThemeDefaults.colors
+
+    val shouldTick = fixture.status == MatchStatus.SCHEDULED && fixture.kickoffUtc > 0L
+    val nowMillis by produceState(
+        initialValue = System.currentTimeMillis(),
+        key1 = fixture.kickoffUtc,
+        key2 = shouldTick
     ) {
-        val analysis = MarketScanner.analyzeFixture(fixture)
-        MarketScanner.selectTopOpportunityForAnalysis(analysis)
+        if (!shouldTick) return@produceState
+        while (true) {
+            val now = System.currentTimeMillis()
+            value = now
+            val remaining = fixture.kickoffUtc - now
+            if (remaining <= -60_000L) break
+            delay(if (remaining in 1L..86_400_000L) 1_000L else 30_000L)
+        }
     }
 
-    val scoreText = if (
-        fixture.homeScore != null && fixture.awayScore != null &&
-        (fixture.status == MatchStatus.LIVE || fixture.status == MatchStatus.HALFTIME || fixture.status == MatchStatus.FINISHED)
-    ) {
-        "${LocalizedFormatter.formatInt(fixture.homeScore, language)} : ${LocalizedFormatter.formatInt(fixture.awayScore, language)}"
-    } else null
+    val remainingMs = fixture.kickoffUtc - nowMillis
+    val countdownText = if (shouldTick) formatKickoffCountdown(remainingMs, language) else null
+    val isUrgent = shouldTick && remainingMs in 1L..3_600_000L
+    val isLive = fixture.status == MatchStatus.LIVE || fixture.status == MatchStatus.HALFTIME
+    val isFinished = fixture.status == MatchStatus.FINISHED
+    val hasScore = fixture.homeScore != null && fixture.awayScore != null && (isLive || isFinished)
 
-    if (topPick != null) {
-        val cardData = buildMatchPredictionCardData(
-            market = topPick,
-            kickoffUtc = fixture.kickoffUtc,
-            status = fixture.status,
-            homeLogoUrl = fixture.homeTeam.logoUrl,
-            awayLogoUrl = fixture.awayTeam.logoUrl,
-            strings = s,
-            language = language,
-            homeShort = fixture.homeTeam.shortName,
-            awayShort = fixture.awayTeam.shortName,
-            scoreText = scoreText,
-            cardId = fixture.id
+    val borderColor = when {
+        isLive -> ext.danger.copy(alpha = 0.55f)
+        isUrgent -> ext.warning.copy(alpha = 0.45f)
+        else -> ext.border
+    }
+
+    val kickoffTimeText = if (fixture.kickoffUtc > 0L) {
+        LocalizedFormatter.formatLocalTime(fixture.kickoffUtc, language)
+    } else "—"
+
+    val kickoffDateText = if (fixture.kickoffUtc > 0L) {
+        "\u2066${LocalizedFormatter.localizeDigits(LocalizedFormatter.dayKey(fixture.kickoffUtc), language)}\u2069"
+    } else "—"
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("fixture_card_${fixture.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Header row: League name + Time/Status pill + Favorite star (48dp touch target)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = fixture.leagueName,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(Modifier.size(8.dp))
+
+                when {
+                    isLive -> {
+                        val liveLabel = if (fixture.status == MatchStatus.HALFTIME) s.halftime else s.live
+                        val liveText = if (!fixture.clockDisplay.isNullOrBlank()) "$liveLabel • ${fixture.clockDisplay}" else liveLabel
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.dangerContainer,
+                            border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = liveText,
+                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ext.danger,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    isFinished -> {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, ext.border)
+                        ) {
+                            Text(
+                                text = s.finished,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ext.textMuted,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    fixture.status == MatchStatus.POSTPONED -> {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.warningContainer,
+                            border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                text = s.postponed,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ext.warning,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.infoContainer,
+                            border = BorderStroke(1.dp, ext.info.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = kickoffTimeText,
+                                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle).copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ext.info,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("fav_btn_${fixture.id}")
+                ) {
+                    Icon(
+                        imageVector = if (fixture.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = s.favorites,
+                        tint = if (fixture.isFavorite) ext.warning else ext.textMuted,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            // Main body: Stacked teams (logo + name) on start | Date & Countdown pill on end
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    CompactTeamLine(
+                        logoUrl = fixture.homeTeam.logoUrl,
+                        name = fixture.homeTeam.name,
+                        shortName = fixture.homeTeam.shortName.ifBlank { fixture.homeTeam.name.take(3).uppercase() },
+                        score = if (hasScore) fixture.homeScore else null,
+                        highlightScore = isLive,
+                        language = language
+                    )
+                    CompactTeamLine(
+                        logoUrl = fixture.awayTeam.logoUrl,
+                        name = fixture.awayTeam.name,
+                        shortName = fixture.awayTeam.shortName.ifBlank { fixture.awayTeam.name.take(3).uppercase() },
+                        score = if (hasScore) fixture.awayScore else null,
+                        highlightScore = isLive,
+                        language = language
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = kickoffDateText,
+                        style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle).copy(
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+
+                    if (!countdownText.isNullOrBlank()) {
+                        val pillAccent = if (isUrgent) ext.warning else ext.positive
+                        val pillBg = if (isUrgent) ext.warningContainer else ext.positiveContainer
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = pillBg,
+                            border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.65f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = null,
+                                    tint = pillAccent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = countdownText,
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = pillAccent,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else if (isLive) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.dangerContainer,
+                            border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = kickoffTimeText,
+                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ext.danger,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.positiveContainer,
+                            border = BorderStroke(1.dp, ext.positive.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = kickoffTimeText,
+                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ext.positive,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactTeamLine(
+    logoUrl: String?,
+    name: String,
+    shortName: String,
+    score: Int?,
+    highlightScore: Boolean,
+    language: AppLanguage
+) {
+    val ext = GoalBinThemeDefaults.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CompactTeamCrest(
+            logoUrl = logoUrl,
+            shortName = shortName,
+            size = 32.dp
         )
-        MatchPredictionCard(
-            data = cardData,
-            language = language,
-            oddsFormat = oddsFormat,
-            onClick = onClick,
-            onPredictionClick = onClick,
-            isFavorite = fixture.isFavorite,
-            onFavoriteClick = onToggleFavorite,
-            modifier = Modifier.testTag("fixture_card_${fixture.id}")
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
+        if (score != null) {
+            Text(
+                text = LocalizedFormatter.formatInt(score, language),
+                style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle).copy(
+                    fontWeight = FontWeight.ExtraBold
+                ),
+                color = if (highlightScore) ext.danger else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactTeamCrest(
+    logoUrl: String?,
+    shortName: String,
+    size: Dp
+) {
+    val ext = GoalBinThemeDefaults.colors
+    if (!logoUrl.isNullOrBlank()) {
+        AsyncImage(
+            model = logoUrl,
+            contentDescription = shortName,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(size)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(ext.positiveContainer)
+                .border(0.8.dp, ext.positive.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = shortName.take(3).uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = ext.positive,
+                maxLines = 1
+            )
+        }
     }
 }
 

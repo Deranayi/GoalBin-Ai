@@ -293,7 +293,7 @@ fun MatchesScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (state.isSyncing && fixtures.isEmpty()) {
                     items(5) { ShimmerSkeletonCard() }

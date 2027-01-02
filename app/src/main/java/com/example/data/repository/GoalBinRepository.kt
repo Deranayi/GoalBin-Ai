@@ -171,10 +171,10 @@ class GoalBinRepository(
         )
     }
 
-    suspend fun getLeagueStandings(leagueSlug: String, forceRefresh: Boolean = false) =
+    suspend fun getLeagueStandings(leagueSlug: String, forceRefresh: Boolean = true) =
         apiManager.fetchLeagueStandings(leagueSlug, forceRefresh)
 
-    suspend fun getAllLeagueTeams(forceRefresh: Boolean = false) =
+    suspend fun getAllLeagueTeams(forceRefresh: Boolean = true) =
         apiManager.fetchAllLeagueTeams(forceRefresh)
 
     suspend fun findUpcomingMatchBetween(
@@ -195,45 +195,70 @@ class GoalBinRepository(
         existingFixtures = existingFixtures
     )
 
+    suspend fun pruneNonTodayFixtures(timezoneId: String? = null) {
+        val (dayStart, dayEnd) = com.example.core.i18n.LocalizedFormatter.todayBoundsMillis(
+            overrideTimeZoneId = timezoneId
+        )
+        dao.deleteFixturesOutsideRange(dayStart, dayEnd)
+    }
+
     suspend fun syncAllData(
+        timezoneId: String? = null,
         onPartialFixtures: suspend (Int) -> Unit = {}
     ): Result<Int> = runCatching {
+        val now = System.currentTimeMillis()
+        val tz = com.example.core.i18n.LocalizedFormatter.resolveTimeZone(timezoneId)
+        val (dayStart, dayEnd) = com.example.core.i18n.LocalizedFormatter.todayBoundsMillis(
+            nowMillis = now,
+            overrideTimeZoneId = timezoneId
+        )
+
+        // Never serve stale cache or previous days' fixtures after 00:00
+        dao.clearApiCache()
+        dao.deleteFixturesOutsideRange(dayStart, dayEnd)
+
         val leagues = apiManager.supportedLeagues.map {
-            LeagueEntity(it.id, it.slug, it.name, it.country, it.logoUrl, it.provider, System.currentTimeMillis())
+            LeagueEntity(it.id, it.slug, it.name, it.country, it.logoUrl, it.provider, now)
         }
         dao.upsertLeagues(leagues)
 
-        val (fixtures, news) = coroutineScope {
+        val (fixturesRaw, news) = coroutineScope {
             val newsDef = async { apiManager.fetchLatestNews() }
             val fixturesList = apiManager.fetchFixturesForLeagues(
+                dayStartUtc = dayStart,
+                dayEndUtc = dayEnd,
+                timeZone = tz,
                 onPartialBatch = { batch ->
-                    if (batch.isNotEmpty()) {
-                        dao.upsertFixtures(batch.map { it.toEntity() })
-                        onPartialFixtures(batch.size)
+                    val todayBatch = batch.filter { it.kickoffUtc in dayStart..dayEnd }
+                    if (todayBatch.isNotEmpty()) {
+                        dao.upsertFixtures(todayBatch.map { it.toEntity() })
+                        onPartialFixtures(todayBatch.size)
                     }
                 }
             )
             fixturesList to newsDef.await()
         }
 
+        val fixtures = fixturesRaw.filter { it.kickoffUtc in dayStart..dayEnd }
+        dao.replaceAllFixtures(fixtures.map { it.toEntity() })
+
         if (fixtures.isNotEmpty()) {
-            dao.upsertFixtures(fixtures.map { it.toEntity() })
             // Persist real timestamped odds snapshots ONLY when real bookmaker odds exist
             val snapshots = mutableListOf<OddsSnapshotEntity>()
-            val now = System.currentTimeMillis()
+            val snapNow = System.currentTimeMillis()
             for (f in fixtures) {
-                f.homeBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "1", decimalOdds = it, timestampUtc = now)) }
-                f.drawBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "X", decimalOdds = it, timestampUtc = now)) }
-                f.awayBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "2", decimalOdds = it, timestampUtc = now)) }
-                f.over25BookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "OU", selectionKey = "O2.5", decimalOdds = it, timestampUtc = now)) }
+                f.homeBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "1", decimalOdds = it, timestampUtc = snapNow)) }
+                f.drawBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "X", decimalOdds = it, timestampUtc = snapNow)) }
+                f.awayBookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "1X2", selectionKey = "2", decimalOdds = it, timestampUtc = snapNow)) }
+                f.over25BookOdds?.let { snapshots.add(OddsSnapshotEntity(fixtureId = f.id, provider = f.sourceProvider, marketKey = "OU", selectionKey = "O2.5", decimalOdds = it, timestampUtc = snapNow)) }
             }
             if (snapshots.isNotEmpty()) dao.insertOddsSnapshots(snapshots)
 
-            // Generate daily slips strictly from verified upcoming matches
+            // Generate daily slips strictly from today's verified upcoming matches
             val analyses = fixtures
                 .filter { it.status == MatchStatus.SCHEDULED }
                 .map { MarketScanner.analyzeFixture(it) }
-            val dailySlips = MarketScanner.generateDailySlips(analyses, now)
+            val dailySlips = MarketScanner.generateDailySlips(analyses, snapNow)
             dailySlips.forEach { saveSlip(it) }
 
             // Settle any pending pre-match predictions and tracked slips whose fixtures are now FINISHED
@@ -241,13 +266,11 @@ class GoalBinRepository(
             settleTrackedSlips(fixtures)
         }
 
-        if (news.isNotEmpty()) {
-            dao.upsertNews(
-                news.map {
-                    NewsEntity(it.id, it.title, it.summary, it.sourceName, it.sourceUrl, it.publishedAtUtc, it.isVerifiedSource, it.category)
-                }
-            )
-        }
+        dao.replaceAllNews(
+            news.map {
+                NewsEntity(it.id, it.title, it.summary, it.sourceName, it.sourceUrl, it.publishedAtUtc, it.isVerifiedSource, it.category)
+            }
+        )
         // Best-effort dynamic worldwide competition discovery refresh alongside fixtures
         runCatching { syncGlobalCompetitions(fixtures) }
         fixtures.size

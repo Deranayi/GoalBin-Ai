@@ -125,6 +125,37 @@ object LocalizedFormatter {
         return "\u2066${localizeDigits(fmt.format(Date(utcMillis)), language)}\u2069"
     }
 
+    /**
+     * Returns [startOfDayMillis, endOfDayMillis] covering 00:00:00.000 .. 23:59:59.999
+     * for the current calendar day in the active timezone (device default when "AUTO").
+     */
+    fun todayBoundsMillis(
+        nowMillis: Long = System.currentTimeMillis(),
+        overrideTimeZoneId: String? = null
+    ): Pair<Long, Long> {
+        val tz = resolveTimeZone(overrideTimeZoneId)
+        val cal = java.util.Calendar.getInstance(tz).apply {
+            timeInMillis = nowMillis
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val start = cal.timeInMillis
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        val end = cal.timeInMillis - 1L
+        return start to end
+    }
+
+    fun dayKey(
+        utcMillis: Long = System.currentTimeMillis(),
+        overrideTimeZoneId: String? = null
+    ): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        fmt.timeZone = resolveTimeZone(overrideTimeZoneId)
+        return fmt.format(Date(utcMillis))
+    }
+
     fun localizeDigits(input: String, language: AppLanguage): String {
         if (alwaysEnglishDigits || language == AppLanguage.ENGLISH) return input
         val targetDigits = if (language == AppLanguage.PERSIAN) {

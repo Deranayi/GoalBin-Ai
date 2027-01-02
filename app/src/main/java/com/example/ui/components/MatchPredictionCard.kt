@@ -816,13 +816,24 @@ fun MatchPredictionCard(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "${data.leagueName} • ${data.marketName}",
+                                        text = data.leagueName,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = if (isCompact) 10.5.sp else 11.5.sp
                                         ),
                                         color = MatchCardPalette.TextSoft.copy(alpha = 0.90f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (data.marketName.isNotBlank()) {
+                                    Text(
+                                        text = data.marketName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = if (isCompact) 10.5.sp else 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = tierTheme.accentLight.copy(alpha = 0.92f),
+                                        softWrap = true
                                     )
                                 }
                             }

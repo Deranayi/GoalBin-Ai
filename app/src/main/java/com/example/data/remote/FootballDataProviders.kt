@@ -66,6 +66,15 @@ data class CatalogTeam(
  */
 class FootballApiManager(
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .cache(null)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
+                .header("Pragma", "no-cache")
+                .header("Expires", "0")
+                .build()
+            chain.proceed(req)
+        }
         .dispatcher(
             okhttp3.Dispatcher().apply {
                 maxRequests = 32
@@ -182,11 +191,7 @@ class FootballApiManager(
         "fra.1" to "fr.1.json"
     )
 
-    private val openFootballCache = mutableMapOf<String, String>()
-    private val leagueStandingsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<StandingsEntry>>>()
-    private val standingsTtlMs = 15 * 60_000L
-    @Volatile private var allTeamsCache: Pair<Long, List<CatalogTeam>>? = null
-    private val allTeamsTtlMs = 60 * 60_000L
+    // Caching intentionally disabled — every sync and lookup fetches fresh live data.
 
     private val espnRequests = AtomicInteger(0)
     private val openLigaRequests = AtomicInteger(0)
@@ -311,6 +316,9 @@ class FootballApiManager(
      */
     suspend fun fetchFixturesForLeagues(
         slugs: List<String> = supportedLeagues.map { it.slug },
+        dayStartUtc: Long? = null,
+        dayEndUtc: Long? = null,
+        timeZone: TimeZone = TimeZone.getDefault(),
         onPartialBatch: suspend (List<FixtureSummary>) -> Unit = {}
     ): List<FixtureSummary> =
         withContext(Dispatchers.IO) {
@@ -318,13 +326,47 @@ class FootballApiManager(
             val standingsIndex = java.util.concurrent.ConcurrentHashMap<String, StandingsEntry>()
 
             val now = System.currentTimeMillis()
-            val dateFmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-            val dateStr = dateFmt.format(now)
-            val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-            cal.add(java.util.Calendar.DAY_OF_YEAR, 4)
-            val endDateStr = dateFmt.format(cal.timeInMillis)
-            val windowStart = now - 24 * 3600_000L
-            val windowEnd = cal.timeInMillis
+            val windowStart: Long
+            val windowEnd: Long
+            if (dayStartUtc != null && dayEndUtc != null) {
+                windowStart = dayStartUtc
+                windowEnd = dayEndUtc
+            } else {
+                val localCal = java.util.Calendar.getInstance(timeZone).apply {
+                    timeInMillis = now
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                windowStart = localCal.timeInMillis
+                localCal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                windowEnd = localCal.timeInMillis - 1L
+            }
+
+            // Compute inclusive UTC date range covering [windowStart, windowEnd] so midnight timezone offsets never clip matches
+            val utcTz = TimeZone.getTimeZone("UTC")
+            val espnDateFmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { this.timeZone = utcTz }
+            val isoDateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { this.timeZone = utcTz }
+            val utcStartStr = espnDateFmt.format(windowStart)
+            val utcEndStr = espnDateFmt.format(windowEnd)
+            val overlappingUtcDates = buildList {
+                val cur = java.util.Calendar.getInstance(utcTz).apply {
+                    timeInMillis = windowStart
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                while (cur.timeInMillis <= windowEnd) {
+                    add(isoDateFmt.format(cur.timeInMillis))
+                    cur.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                }
+            }.distinct()
+            val localDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { this.timeZone = timeZone }.format(windowStart)
+            val allQueryDates = (overlappingUtcDates + localDateStr).distinct()
+            val isoFrom = overlappingUtcDates.firstOrNull() ?: localDateStr
+            val isoTo = overlappingUtcDates.lastOrNull() ?: localDateStr
 
             val leagueBySlug = supportedLeagues.associateBy { it.slug }
             val prioritySlugs = setOf(
@@ -336,18 +378,21 @@ class FootballApiManager(
                 "ned.1", "por.1", "tur.1", "ksa.1", "egy.1"
             )
 
+            fun inTodayWindow(f: FixtureSummary): Boolean = f.kickoffUtc in windowStart..windowEnd
+
             suspend fun fetchEspnLeague(slug: String): Pair<List<FixtureSummary>, Map<String, StandingsEntry>> {
                 val league = leagueBySlug[slug] ?: return emptyList<FixtureSummary>() to emptyMap()
                 return coroutineScope {
                     val fixturesDef = async {
                         try {
-                            val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$dateStr-$endDateStr&limit=50"
+                            val dateParam = if (utcStartStr == utcEndStr) utcStartStr else "$utcStartStr-$utcEndStr"
+                            val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$dateParam&limit=200"
                             val body = executeWithRetry(url, provider = "espn", maxAttempts = 1)
                             if (body != null) {
                                 espnHealthy = true
                                 espnLastSuccess = System.currentTimeMillis()
                                 espnLastError = null
-                                parseEspnScoreboard(body, league)
+                                parseEspnScoreboard(body, league).filter(::inTodayWindow)
                             } else emptyList()
                         } catch (e: Exception) {
                             espnLastError = e.localizedMessage
@@ -357,25 +402,15 @@ class FootballApiManager(
                     }
                     val standingsDef = async {
                         if (slug in espnStandingsSlugs) {
-                            val cached = leagueStandingsCache[slug]
-                            if (cached != null && (System.currentTimeMillis() - cached.first) < standingsTtlMs && cached.second.isNotEmpty()) {
-                                cached.second.associateBy { it.normalizedName }
-                            } else {
-                                try {
-                                    val stUrl = "https://site.api.espn.com/apis/v2/sports/soccer/$slug/standings"
-                                    val stBody = executeWithRetry(stUrl, provider = "espn", maxAttempts = 1)
-                                    if (stBody != null) {
-                                        val parsed = FreeFootballParsers.parseEspnStandings(stBody)
-                                        if (parsed.isNotEmpty()) {
-                                            val sorted = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
-                                            leagueStandingsCache[slug] = System.currentTimeMillis() to sorted
-                                        }
-                                        parsed
-                                    } else emptyMap()
-                                } catch (e: Exception) {
-                                    Log.w(tag, "ESPN standings failed for $slug: ${e.message}")
-                                    emptyMap()
-                                }
+                            try {
+                                val stUrl = "https://site.api.espn.com/apis/v2/sports/soccer/$slug/standings"
+                                val stBody = executeWithRetry(stUrl, provider = "espn", maxAttempts = 1)
+                                if (stBody != null) {
+                                    FreeFootballParsers.parseEspnStandings(stBody)
+                                } else emptyMap()
+                            } catch (e: Exception) {
+                                Log.w(tag, "ESPN standings failed for $slug: ${e.message}")
+                                emptyMap()
                             }
                         } else emptyMap()
                     }
@@ -396,12 +431,15 @@ class FootballApiManager(
                 }
                 if (allFixtures.isNotEmpty()) {
                     val partialMerged = mergeAndDeduplicate(allFixtures.toList())
+                        .filter(::inTodayWindow)
                         .map { enrichWithStandings(it, standingsIndex) }
-                    onPartialBatch(partialMerged)
+                    if (partialMerged.isNotEmpty()) {
+                        onPartialBatch(partialMerged)
+                    }
                 }
             }
 
-            // Phase B (Full Tier): Remaining ESPN leagues, OpenLigaDB, OpenFootball, TheSportsDB, and optional keyed APIs ALL concurrently
+            // Phase B (Full Tier): Remaining ESPN leagues, OpenLigaDB, OpenFootball, TheSportsDB (by-day + mapped leagues), and optional keyed APIs ALL concurrently
             coroutineScope {
                 val restEspnJob = async {
                     restSlugs.map { slug ->
@@ -443,35 +481,21 @@ class FootballApiManager(
                                         country = country,
                                         windowStartUtc = windowStart,
                                         windowEndUtc = windowEnd
-                                    )
+                                    ).filter(::inTodayWindow)
                                     allFixtures.addAll(parsed)
                                     openLigaHealthy = true
                                     openLigaLastSuccess = System.currentTimeMillis()
                                     openLigaLastError = null
                                 }
                                 if (shortcut == "bl1" || shortcut == "bl2" || shortcut == "bl3") {
-                                    val slugMapped = when (shortcut) {
-                                        "bl1" -> "ger.1"
-                                        "bl2" -> "ger.2"
-                                        else -> "ger.3"
-                                    }
-                                    val cached = leagueStandingsCache[slugMapped]
-                                    if (cached == null || (System.currentTimeMillis() - cached.first) >= standingsTtlMs) {
-                                        val tBody = executeWithRetry(
-                                            "https://api.openligadb.de/getbltable/$shortcut/$seasonYear",
-                                            provider = "openligadb",
-                                            maxAttempts = 1
-                                        )
-                                        if (tBody != null) {
-                                            val parsed = FreeFootballParsers.parseOpenLigaTable(tBody)
-                                            standingsIndex.putAll(parsed)
-                                            if (parsed.isNotEmpty()) {
-                                                val sorted = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
-                                                leagueStandingsCache[slugMapped] = System.currentTimeMillis() to sorted
-                                            }
-                                        }
-                                    } else {
-                                        cached.second.forEach { standingsIndex.putIfAbsent(it.normalizedName, it) }
+                                    val tBody = executeWithRetry(
+                                        "https://api.openligadb.de/getbltable/$shortcut/$seasonYear",
+                                        provider = "openligadb",
+                                        maxAttempts = 1
+                                    )
+                                    if (tBody != null) {
+                                        val parsed = FreeFootballParsers.parseOpenLigaTable(tBody)
+                                        standingsIndex.putAll(parsed)
                                     }
                                 }
                             } catch (e: Exception) {
@@ -488,14 +512,12 @@ class FootballApiManager(
                     openFootballSlugMap.entries.map { (espnSlug, fileName) ->
                         async {
                             try {
-                                val cached = openFootballCache[espnSlug]
-                                val raw = cached ?: executeWithRetry(
+                                val raw = executeWithRetry(
                                     "https://raw.githubusercontent.com/openfootball/football.json/master/$ofSeason/$fileName",
                                     provider = "openfootball",
                                     maxAttempts = 1
                                 )
                                 if (raw != null) {
-                                    openFootballCache[espnSlug] = raw
                                     val stats = FreeFootballParsers.parseOpenFootballSeasonStats(raw)
                                     stats.forEach { (norm, entry) ->
                                         standingsIndex.putIfAbsent(norm, entry)
@@ -515,9 +537,11 @@ class FootballApiManager(
 
                 val sportsDbJob = async {
                     try {
-                        val tsdb = fetchTheSportsDbUpcoming()
-                        if (tsdb.isNotEmpty()) {
-                            allFixtures.addAll(tsdb)
+                        val byDay = fetchTheSportsDbByDates(allQueryDates).filter(::inTodayWindow)
+                        val mapped = fetchTheSportsDbUpcoming().filter(::inTodayWindow)
+                        val combined = byDay + mapped
+                        if (combined.isNotEmpty()) {
+                            allFixtures.addAll(combined)
                             sportsDbHealthy = true
                             sportsDbLastSuccess = System.currentTimeMillis()
                             sportsDbLastError = null
@@ -531,7 +555,7 @@ class FootballApiManager(
                 val footballDataJob = async {
                     if (isFootballDataConfigured()) {
                         try {
-                            allFixtures.addAll(fetchFootballDataMatches())
+                            allFixtures.addAll(fetchFootballDataMatches(isoFrom, isoTo).filter(::inTodayWindow))
                         } catch (e: Exception) {
                             footballDataHealthy = false
                             footballDataLastError = e.localizedMessage
@@ -542,7 +566,7 @@ class FootballApiManager(
                 val apiFootballJob = async {
                     if (isApiFootballConfigured()) {
                         try {
-                            allFixtures.addAll(fetchApiFootballFixtures())
+                            allFixtures.addAll(fetchApiFootballFixtures(allQueryDates).filter(::inTodayWindow))
                         } catch (e: Exception) {
                             apiFootballHealthy = false
                             apiFootballLastError = e.localizedMessage
@@ -556,8 +580,8 @@ class FootballApiManager(
 
             if (allFixtures.isEmpty()) espnHealthy = false
 
-            // Merge & deduplicate fixtures across ALL providers, then enrich with real standings GF/GA/rank
-            val merged = mergeAndDeduplicate(allFixtures.toList())
+            // Merge & deduplicate fixtures strictly within today's [windowStart, windowEnd], then enrich with live standings GF/GA/rank
+            val merged = mergeAndDeduplicate(allFixtures.toList()).filter(::inTodayWindow)
             merged.map { enrichWithStandings(it, standingsIndex) }
         }
 
@@ -588,10 +612,17 @@ class FootballApiManager(
                 }
             }
 
-            // Enrich H2H from OpenFootball public-domain season dataset if ESPN had no H2H text
+            // Enrich H2H from OpenFootball public-domain season dataset (fresh fetch, no cache) if ESPN had no H2H text
             val ofFile = openFootballSlugMap[fixture.leagueSlug]
             if (payload?.h2hSummary.isNullOrBlank() && ofFile != null) {
-                val raw = openFootballCache[fixture.leagueSlug]
+                val ofSeason = FreeFootballParsers.currentOpenFootballSeasonFolder()
+                val raw = runCatching {
+                    executeWithRetry(
+                        "https://raw.githubusercontent.com/openfootball/football.json/master/$ofSeason/$ofFile",
+                        provider = "openfootball",
+                        maxAttempts = 1
+                    )
+                }.getOrNull()
                 if (raw != null) {
                     val h2h = FreeFootballParsers.extractHeadToHeadSummary(raw, fixture.homeTeam.name, fixture.awayTeam.name)
                     if (h2h != null) {
@@ -604,21 +635,14 @@ class FootballApiManager(
         }
 
     /**
-     * Fetches the live league standings table for the requested league slug with 15-min caching.
-     * Sources: ESPN Public Standings API → OpenLigaDB (DE) → OpenFootball JSON fallback.
+     * Fetches the live league standings table fresh on every request (caching disabled).
+     * Sources: ESPN Public Standings API → OpenLigaDB (DE) → OpenFootball JSON fallback → TheSportsDB.
      */
     suspend fun fetchLeagueStandings(
         leagueSlug: String,
-        forceRefresh: Boolean = false
+        @Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = true
     ): List<StandingsEntry> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!forceRefresh) {
-            leagueStandingsCache[leagueSlug]?.let { (ts, cached) ->
-                if (now - ts < standingsTtlMs && cached.isNotEmpty()) {
-                    return@withContext cached
-                }
-            }
-        }
 
         // 1. Try OpenLigaDB first for 3. Liga (ESPN doesn't host ger.3)
         val openLigaShortcut = when (leagueSlug) {
@@ -675,13 +699,12 @@ class FootballApiManager(
         if (rows.isEmpty() && ofFile != null) {
             try {
                 val ofSeason = FreeFootballParsers.currentOpenFootballSeasonFolder()
-                val raw = openFootballCache[leagueSlug] ?: executeWithRetry(
+                val raw = executeWithRetry(
                     "https://raw.githubusercontent.com/openfootball/football.json/master/$ofSeason/$ofFile",
                     provider = "openfootball",
                     maxAttempts = 1
                 )
                 if (raw != null) {
-                    openFootballCache[leagueSlug] = raw
                     val parsed = FreeFootballParsers.parseOpenFootballSeasonStats(raw)
                     if (parsed.isNotEmpty()) {
                         rows = parsed.values.sortedWith(compareBy<StandingsEntry> { it.rank }.thenByDescending { it.points })
@@ -712,30 +735,15 @@ class FootballApiManager(
             }
         }
 
-        if (rows.isNotEmpty()) {
-            leagueStandingsCache[leagueSlug] = now to rows
-        }
         rows
     }
 
     /**
-     * Fetches clubs from ALL supported leagues concurrently (cached for 60 min).
-     * Sources: ESPN `/teams` endpoint across 27 leagues + OpenLigaDB `bl3` table.
+     * Fetches clubs from ALL supported leagues fresh concurrently (caching disabled).
+     * Sources: ESPN `/teams` endpoint across leagues + TheSportsDB + OpenLigaDB `bl3` table.
      */
-    suspend fun fetchAllLeagueTeams(forceRefresh: Boolean = false): List<CatalogTeam> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        if (!forceRefresh) {
-            allTeamsCache?.let { (ts, cached) ->
-                if (now - ts < allTeamsTtlMs && cached.isNotEmpty()) {
-                    return@withContext cached
-                }
-            }
-        }
-
+    suspend fun fetchAllLeagueTeams(@Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = true): List<CatalogTeam> = withContext(Dispatchers.IO) {
         val standingsByNorm = java.util.concurrent.ConcurrentHashMap<String, StandingsEntry>()
-        leagueStandingsCache.values.forEach { (_, list) ->
-            list.forEach { standingsByNorm.putIfAbsent(it.normalizedName, it) }
-        }
 
         val leagueBySlug = supportedLeagues.associateBy { it.slug }
         val allTeams = coroutineScope {
@@ -815,9 +823,6 @@ class FootballApiManager(
             }
             .sortedBy { it.name.lowercase(Locale.US) }
 
-        if (deduped.isNotEmpty()) {
-            allTeamsCache = now to deduped
-        }
         deduped
     }
 
@@ -1140,13 +1145,15 @@ class FootballApiManager(
             articles.distinctBy { it.id }.sortedByDescending { it.publishedAtUtc }.take(20)
         }
 
-    private suspend fun fetchFootballDataMatches(): List<FixtureSummary> {
+    private suspend fun fetchFootballDataMatches(dateFrom: String, dateTo: String): List<FixtureSummary> {
         val key = BuildConfig.FOOTBALL_DATA_API_KEY
         if (key.isBlank()) return emptyList()
         footballDataRequests.incrementAndGet()
         val req = Request.Builder()
-            .url("https://api.football-data.org/v4/matches")
+            .url("https://api.football-data.org/v4/matches?dateFrom=$dateFrom&dateTo=$dateTo")
             .header("X-Auth-Token", key)
+            .header("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
+            .header("Pragma", "no-cache")
             .build()
         val resp = client.newCall(req).execute()
         if (!resp.isSuccessful) {
@@ -1217,6 +1224,8 @@ class FootballApiManager(
             .url("https://v3.football.api-sports.io/$pathAndQuery")
             .header("x-apisports-key", key)
             .header("User-Agent", "GoalBinAI/1.0 (Android Analytics)")
+            .header("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
+            .header("Pragma", "no-cache")
             .build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
@@ -1236,12 +1245,15 @@ class FootballApiManager(
         }
     }
 
-    private fun fetchApiFootballFixtures(): List<FixtureSummary> {
-        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-        val todayStr = dateFmt.format(cal.timeInMillis)
-        val todayBody = executeApiFootballGet("fixtures?date=$todayStr")
-        return ApiFootballParser.parseFixtures(todayBody)
+    private fun fetchApiFootballFixtures(dates: List<String>): List<FixtureSummary> {
+        val results = mutableListOf<FixtureSummary>()
+        for (dateStr in dates.distinct()) {
+            val body = runCatching { executeApiFootballGet("fixtures?date=$dateStr") }.getOrNull()
+            if (body != null) {
+                results.addAll(ApiFootballParser.parseFixtures(body))
+            }
+        }
+        return results
     }
 
     private fun fetchApiFootballFixtureDetail(fixtureId: String, homeTeamId: String): FixtureDetailPayload {
@@ -1414,6 +1426,61 @@ class FootballApiManager(
         }.awaitAll().flatten()
     }
 
+    private suspend fun fetchTheSportsDbByDates(dates: List<String>): List<FixtureSummary> = coroutineScope {
+        val leagueBySlug = supportedLeagues.associateBy { it.slug }
+        val slugByTsdbId = theSportsDbLeagueMap.entries.associate { (slug, id) -> id to slug }
+        dates.distinct().map { d ->
+            async {
+                val body = fetchTheSportsDbGet("eventsday.php?d=$d&s=Soccer") ?: return@async emptyList()
+                val events = JSONObject(body).optJSONArray("events") ?: return@async emptyList()
+                buildList {
+                    for (i in 0 until events.length()) {
+                        val e = events.optJSONObject(i) ?: continue
+                        val homeName = e.optString("strHomeTeam").takeIf { it.isNotBlank() } ?: continue
+                        val awayName = e.optString("strAwayTeam").takeIf { it.isNotBlank() } ?: continue
+                        val lid = e.optString("idLeague")
+                        val canonicalSlug = slugByTsdbId[lid] ?: "tsdb_${lid.ifBlank { e.optString("strLeague").lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_") }}"
+                        val leagueInfo = leagueBySlug[canonicalSlug]
+                        val timePart = e.optString("strTime").takeIf { it.isNotBlank() && it != "00:00:00" } ?: "15:00:00"
+                        val dateUtc = parseIsoUtc("${e.optString("dateEvent")}T${timePart}Z")
+                        val hScore = e.optString("intHomeScore").toIntOrNull()
+                        val aScore = e.optString("intAwayScore").toIntOrNull()
+                        val homeBadge = e.optString("strHomeTeamBadge").takeIf { it.startsWith("https://") }
+                        val awayBadge = e.optString("strAwayTeamBadge").takeIf { it.startsWith("https://") }
+                        add(
+                            FixtureSummary(
+                                id = "tsdb_${e.optString("idEvent")}",
+                                leagueId = canonicalSlug,
+                                leagueSlug = canonicalSlug,
+                                leagueName = leagueInfo?.name ?: e.optString("strLeague", "Football"),
+                                country = leagueInfo?.country ?: e.optString("strCountry", "International"),
+                                homeTeam = TeamInfo(
+                                    id = "tsdb_t_${e.optString("idHomeTeam")}",
+                                    name = homeName,
+                                    shortName = homeName.take(3).uppercase(),
+                                    logoUrl = homeBadge
+                                ),
+                                awayTeam = TeamInfo(
+                                    id = "tsdb_t_${e.optString("idAwayTeam")}",
+                                    name = awayName,
+                                    shortName = awayName.take(3).uppercase(),
+                                    logoUrl = awayBadge
+                                ),
+                                kickoffUtc = dateUtc,
+                                status = if (hScore != null && aScore != null) MatchStatus.FINISHED else MatchStatus.SCHEDULED,
+                                homeScore = hScore,
+                                awayScore = aScore,
+                                venue = e.optString("strVenue").takeIf { it.isNotBlank() },
+                                sourceProvider = "TheSportsDB",
+                                lastUpdatedUtc = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
     private suspend fun executeWithRetry(url: String, provider: String, maxAttempts: Int = 2): String? {
         var backoffMs = 500L
         repeat(maxAttempts) { attempt ->
@@ -1428,6 +1495,8 @@ class FootballApiManager(
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "GoalBinAI/1.0 (Android Analytics)")
+                    .header("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
+                    .header("Pragma", "no-cache")
                     .build()
                 client.newCall(request).execute().use { response ->
                     when {
@@ -1467,6 +1536,8 @@ class FootballApiManager(
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", "GoalBinAI/1.0 (Android Analytics)")
+            .header("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
+            .header("Pragma", "no-cache")
         headers.forEach { (k, v) -> builder.header(k, v) }
         return runCatching {
             client.newCall(builder.build()).execute().use { resp ->

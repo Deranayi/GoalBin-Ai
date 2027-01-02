@@ -19,6 +19,18 @@ interface GoalBinDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFixtures(fixtures: List<FixtureEntity>)
 
+    @Query("DELETE FROM fixtures")
+    suspend fun clearFixtures()
+
+    @Query("DELETE FROM fixtures WHERE kickoffUtc < :startUtc OR kickoffUtc > :endUtc")
+    suspend fun deleteFixturesOutsideRange(startUtc: Long, endUtc: Long)
+
+    @Transaction
+    suspend fun replaceAllFixtures(fixtures: List<FixtureEntity>) {
+        clearFixtures()
+        if (fixtures.isNotEmpty()) upsertFixtures(fixtures)
+    }
+
     // Leagues
     @Query("SELECT * FROM leagues ORDER BY name ASC")
     fun observeLeagues(): Flow<List<LeagueEntity>>
@@ -125,6 +137,15 @@ interface GoalBinDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNews(articles: List<NewsEntity>)
+
+    @Query("DELETE FROM news_articles")
+    suspend fun clearNews()
+
+    @Transaction
+    suspend fun replaceAllNews(articles: List<NewsEntity>) {
+        clearNews()
+        if (articles.isNotEmpty()) upsertNews(articles)
+    }
 
     // API Cache
     @Query("SELECT * FROM api_cache WHERE cacheKey = :key LIMIT 1")

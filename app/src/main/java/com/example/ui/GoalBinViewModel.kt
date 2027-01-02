@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.ensureFirebaseInitialized
 import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.LocalizedFormatter
 import com.example.core.i18n.OddsFormat
 import com.example.core.preferences.UserPreferencesRepository
 import com.example.core.preferences.UserSettings
@@ -43,6 +44,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -161,6 +163,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     private val _isSyncing = MutableStateFlow(false)
     private val _lastSyncError = MutableStateFlow<String?>(null)
     private val _lastSyncUtc = MutableStateFlow<Long?>(null)
+    private val _currentDayKey = MutableStateFlow(LocalizedFormatter.dayKey())
     private val _searchQuery = MutableStateFlow("")
     private val _activeFilter = MutableStateFlow(FixtureFilter.ALL)
     private val _selectedLeagueSlug = MutableStateFlow<String?>(null)
@@ -282,10 +285,16 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         )
     }.combine(repository.reportsFlow) { base, reports ->
         base.copy(savedReports = reports.map { "${it.first.homeTeam} vs ${it.first.awayTeam}" to it.second })
+    }.combine(_currentDayKey) { base, _ ->
+        val (dayStart, dayEnd) = LocalizedFormatter.todayBoundsMillis(
+            overrideTimeZoneId = base.settings.timezoneId
+        )
+        base.copy(
+            fixtures = base.fixtures.filter { it.kickoffUtc in dayStart..dayEnd }
+        )
     }.combine(filterState) { base, (q, f, l) ->
         val upcomingAnalyses = base.fixtures
             .filter { it.status == MatchStatus.SCHEDULED }
-            .take(40)
             .map { MarketScanner.analyzeFixture(it) }
         val opps = MarketScanner.scanTopOpportunities(upcomingAnalyses, limit = 30)
         base.copy(
@@ -369,6 +378,19 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         refreshAll()
+        // Automatically detect midnight (00:00) rollover and refresh strictly for the new calendar day
+        viewModelScope.launch {
+            while (true) {
+                delay(30_000L)
+                val tzId = settingsFlow.value.timezoneId
+                val latestKey = LocalizedFormatter.dayKey(overrideTimeZoneId = tzId)
+                if (latestKey != _currentDayKey.value) {
+                    _currentDayKey.value = latestKey
+                    repository.pruneNonTodayFixtures(tzId)
+                    refreshAll()
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 prefsRepo.settingsFlow.map { it.language },
@@ -397,7 +419,10 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isSyncing.value = true
             _lastSyncError.value = null
+            val tzId = settingsFlow.value.timezoneId
+            _currentDayKey.value = LocalizedFormatter.dayKey(overrideTimeZoneId = tzId)
             val res = repository.syncAllData(
+                timezoneId = tzId,
                 onPartialFixtures = {
                     _lastSyncUtc.value = System.currentTimeMillis()
                     _providers.value = repository.getProviderHealth()
@@ -440,8 +465,8 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
 
     fun setMatchesShowStandings(showStandings: Boolean) {
         _showStandingsInMatches.value = showStandings
-        if (showStandings && _standingsRows.value.isEmpty() && !_isLoadingStandings.value) {
-            loadLeagueStandings(_standingsLeagueSlug.value, forceRefresh = false)
+        if (showStandings && !_isLoadingStandings.value) {
+            loadLeagueStandings(_standingsLeagueSlug.value, forceRefresh = true)
         }
     }
 
@@ -460,7 +485,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun selectStandingsLeague(slug: String, forceRefresh: Boolean = false) {
+    fun selectStandingsLeague(slug: String, forceRefresh: Boolean = true) {
         val changed = _standingsLeagueSlug.value != slug
         _standingsLeagueSlug.value = slug
         if (changed) {
@@ -476,7 +501,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         _standingsHighlightTeams.value = highlightTeams
         _standingsLeagueSlug.value = targetSlug
         _showStandingsInMatches.value = true
-        loadLeagueStandings(targetSlug, forceRefresh = false)
+        loadLeagueStandings(targetSlug, forceRefresh = true)
     }
 
     private fun loadLeagueStandings(leagueSlug: String, forceRefresh: Boolean) {
@@ -517,14 +542,8 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             val initialQuick = MarketScanner.analyzeFixture(fixture)
             _selectedAnalysis.value = initialQuick
 
-            // Check cached AI report in the active selected language only; otherwise let Gemini generate fresh in that language
-            val lang = settingsFlow.value.language
-            val exactCached = repository.getCachedAiReport(fixture.id, lang.code)
-            if (exactCached != null) {
-                _aiReportState.value = AiReportUiState.Success(exactCached)
-            } else {
-                _aiReportState.value = AiReportUiState.Idle
-            }
+            // Do not auto-load cached AI reports — keep analysis fresh on open
+            _aiReportState.value = AiReportUiState.Idle
 
             // Enrich with real live detail/stats/lineups/events (no auto-locking to Reports)
             val full = repository.loadFullMatchAnalysis(fixture)
@@ -847,7 +866,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun loadAllCatalogTeams(forceRefresh: Boolean = false) {
+    fun loadAllCatalogTeams(forceRefresh: Boolean = true) {
         if (_isLoadingAllTeams.value) return
         if (!forceRefresh && _allCatalogTeams.value.isNotEmpty()) return
         viewModelScope.launch {
@@ -1299,12 +1318,7 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.setLanguage(language)
             val current = _selectedAnalysis.value
             if (current != null) {
-                val cached = repository.getCachedAiReport(current.fixture.id, language.code)
-                if (cached != null) {
-                    _aiReportState.value = AiReportUiState.Success(cached)
-                } else {
-                    _aiReportState.value = AiReportUiState.Idle
-                }
+                _aiReportState.value = AiReportUiState.Idle
                 val current15 = (_fifteenMarketState.value as? FifteenMarketUiState.Success)?.output
                 if (current15 != null && current15.languageCode != language.code) {
                     _fifteenMarketState.value = FifteenMarketUiState.Idle
@@ -1363,9 +1377,11 @@ class GoalBinViewModel(application: Application) : AndroidViewModel(application)
     fun setTimezoneId(tzId: String) {
         viewModelScope.launch {
             prefsRepo.setTimezoneId(tzId)
+            _currentDayKey.value = LocalizedFormatter.dayKey(overrideTimeZoneId = tzId)
             if (activeCloudUid != null) {
                 cloudSyncRepo?.syncPreferences(settingsFlow.value.copy(timezoneId = tzId))
             }
+            refreshAll()
         }
     }
 
